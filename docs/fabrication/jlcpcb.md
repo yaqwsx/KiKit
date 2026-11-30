@@ -70,6 +70,10 @@ angle before applying it. You can read the XY corrections by hovering cursor
 over the intended origin in footprint editor and mark the coordinates. Usually,
 you will need only the rotation correction.
 
+**Note:** Earlier KiKit versions applied the Y correction of bottom-side
+footprints with the opposite sign. If you tuned the XY correction of a
+bottom-side component to that behaviour, flip the sign of its Y value.
+
 **Example:** A component appears rotated 90° clockwise from what it should be
 after JLCPCB assembly. To fix this, set `JLCPCB_CORRECTION` to `0;0;90`. This
 applies a 90° counterclockwise correction, cancelling out the error. If the
