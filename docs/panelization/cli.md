@@ -271,6 +271,9 @@ you need a custom tab placement (e.g., to avoid critical feature), see type
 - `vcount`, `hcount`: Number of tabs in a given direction.
 - `mindistance`: Minimal spacing between the tabs. If there are too many tabs,
   their count is reduced.
+- `tabspacing`: Distance between the centers of neighboring tabs. When set, the
+  tabs are centered on the edge as a group instead of being spread over it. If
+  the group does not fit the edge, the tabs are spaced uniformly.
 
 #### Spacing
 

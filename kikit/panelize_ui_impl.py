@@ -294,7 +294,8 @@ def buildTabs(preset, panel, substrates, boundarySubstrates):
             panel.clearTabsAnnotations()
             panel.buildTabAnnotationsFixed(properties["hcount"],
                 properties["vcount"], properties["hwidth"], properties["vwidth"],
-                properties["mindistance"], boundarySubstrates)
+                properties["mindistance"], boundarySubstrates,
+                properties["tabspacing"])
             return panel.buildTabsFromAnnotations(properties["fillet"])
         if type == "spacing":
             panel.clearTabsAnnotations()

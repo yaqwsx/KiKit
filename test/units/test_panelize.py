@@ -8,7 +8,7 @@ from kikit.common import KiAngle, fromMm
 from kikit.panelize import (
     Panel, GridPlacerBase, BasicGridPosition, OddEvenRowsPosition, addFrameFillets,
     OddEvenColumnPosition, OddEvenRowsColumnsPosition, prolongCut,
-    netClassesDefaultFirst
+    netClassesDefaultFirst, tabSpacing
 )
 from kikit.substrate import Substrate
 from shapely.geometry import LineString, Point, box
@@ -78,6 +78,30 @@ def test_prolongCut():
 
     assert prolonged.coords[0] == pytest.approx((sqrt(2)/2 * -0.5, sqrt(2)/2 * -0.5))
     assert prolonged.coords[1] == pytest.approx((1 + sqrt(2)/2 * 0.5, 1 + sqrt(2)/2 * 0.5))
+
+
+def test_tabSpacing():
+    assert tabSpacing(100, 3) == [25, 50, 75]
+    # A fixed spacing centers the tabs on the edge as a group
+    assert tabSpacing(100, 3, 20) == [30, 50, 70]
+    assert tabSpacing(100, 1, 20) == [50]
+    # If the group does not fit the edge, the tabs are spaced uniformly
+    assert tabSpacing(100, 3, 50) == [25, 50, 75]
+
+
+def test_buildTabAnnotationsFixedWithSpacing(tmp_path):
+    panel = Panel(str(tmp_path / "panel.kicad_pcb"))
+    for miny in [0, fromMm(12)]:
+        substrate = Substrate([])
+        substrate.union(box(0, miny, fromMm(100), miny + fromMm(10)))
+        panel.substrates.append(substrate)
+
+    panel.buildTabAnnotationsFixed(0, 3, fromMm(3), fromMm(3), 0, [],
+                                   spacing=fromMm(20))
+
+    for substrate in panel.substrates:
+        xs = [a.origin[0] for a in substrate.annotations]
+        assert xs == pytest.approx([fromMm(30), fromMm(50), fromMm(70)])
 
 
 def test_makeVCutsIgnoresEmptyGeometry(tmp_path):
