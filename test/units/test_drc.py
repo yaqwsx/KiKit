@@ -6,7 +6,8 @@ import pcbnew
 import pytest
 
 from kikit import drc
-from kikit.drc import CliViolation, DrcExclusion, DrcReport, serializeExclusion
+from kikit.drc import (CliDrcExclusion, CliViolation, DrcExclusion, DrcReport,
+    serializeExclusion)
 from kikit.drc_ui import ReportLevel
 
 RESOURCES = Path(__file__).parent.parent / "resources"
@@ -162,3 +163,30 @@ def test_exclusionsOfViolationsWithoutItems(
 
     assert "".join(messages).count("[copper_sliver]") == reported
     assert failed == (reported > 0)
+
+
+def clearance(*uuids, excluded=False):
+    return CliViolation("clearance", "", "error",
+        [{"uuid": x} for x in uuids], excluded)
+
+
+@pytest.mark.parametrize("violations, exclusions, reported", [
+    # KiCAD can report the items in a different order than the exclusion
+    ([clearance("b", "a")], [["a", "b"]], 0),
+    # The same items collide on two places, only one of them is excluded
+    ([clearance("a", "b"), clearance("a", "b", excluded=True)], [["a", "b"]], 1),
+    ([clearance("a", "b"), clearance("b", "a")], [["a", "b"]], 1),
+    # Both places are excluded, KiCAD recognized only one of them
+    ([clearance("b", "a"), clearance("a", "b", excluded=True)],
+        [["a", "b"], ["a", "b"]], 0),
+    # KiCAD can use a single exclusion for violations on multiple layers
+    ([clearance("a", "b", excluded=True)] * 2, [["a", "b"]], 0),
+    ([clearance("a", "c")], [["a", "b"]], 1),
+])
+def test_exclusionPrunesSingleViolation(violations, exclusions, reported):
+    report = DrcReport(drc=violations, unconnected=[], footprint=[])
+
+    report.pruneExclusions([CliDrcExclusion("clearance", x) for x in exclusions])
+
+    assert len(report.drc) == reported
+    assert not any(x.excluded for x in report.drc)

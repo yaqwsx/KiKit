@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 import tempfile
+from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Tuple
 
@@ -40,15 +41,30 @@ class DrcReport:
 
     def pruneExclusions(self, exclusions: List[CliDrcExclusion]) -> None:
         """
-        Given a list of exclusions, prune the report. The violations that KiCAD
-        itself considers excluded are pruned too: the report does not contain
-        the position of the violation, so there is no other way to recognize
-        an excluded violation without related items (e.g., copper sliver).
+        Given a list of exclusions, prune the report.
+
+        The violations that KiCAD itself considers excluded are always pruned.
+        However, KiCAD misses an exclusion when it reports the related items in
+        a different order or when the violation slightly moves. Therefore, the
+        exclusions not used by KiCAD are paired based on the related items. The
+        report does not contain the position of the violation, so each of them
+        prunes only a single violation. Otherwise, it would also hide
+        violations between the same items on other places of the board.
         """
-        prints = set(x.eqRepr() for x in exclusions)
+        unused = Counter(x.eqRepr() for x in exclusions)
+        for _, violations in self.items():
+            unused.subtract(x.eqRepr() for x in violations if x.excluded)
+
+        def isExcluded(violation: CliViolation) -> bool:
+            if violation.excluded:
+                return True
+            if unused[violation.eqRepr()] > 0:
+                unused[violation.eqRepr()] -= 1
+                return True
+            return False
+
         def prune(violations: List[CliViolation]) -> List[CliViolation]:
-            return [x for x in violations
-                    if not x.excluded and x.eqRepr() not in prints]
+            return [x for x in violations if not isExcluded(x)]
         self.drc = prune(self.drc)
         self.unconnected = prune(self.unconnected)
         self.footprint = prune(self.footprint)
