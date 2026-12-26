@@ -28,7 +28,8 @@ installation](gui_and_libs.md).
 Some KiKit features rely on external dependencies:
 
 - [PcbDraw](https://github.com/yaqwsx/PcbDraw) – to be able to export
-  presentation pages
+  presentation pages. Install it into the same Python environment as KiKit via
+  `pip install "kikit[present]"`.
 - [OpenSCAD](https://openscad.org/) – to be able to export 3D models of stencil.
   Install it via your system package manage.
 

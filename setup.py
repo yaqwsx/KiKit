@@ -29,15 +29,14 @@ setuptools.setup(
         "shapely>=2.0.3",
         "click>=7.1",
         "markdown2>=2.4",
-        "pybars3>=0.9",
-        "solidpython>=1.1.2",
-        "commentjson>=0.9"
+        "solidpython>=1.1.2"
     ],
     setup_requires=[
         "versioneer"
     ],
     extras_require={
         "dev": ["pytest"],
+        "present": ["pcbdraw>=1.5.0"],
     },
     zip_safe=False,
     include_package_data=True,

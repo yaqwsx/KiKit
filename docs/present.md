@@ -7,8 +7,11 @@ automatically generated panels.
 
 ## Requirements
 
-In order to include PCB drawings in presentations you will need to install
-[PcbDraw](https://github.com/yaqwsx/PcbDraw).
+In order to generate presentation pages you will need to install
+[PcbDraw](https://github.com/yaqwsx/PcbDraw) 1.5.0 or newer into the same Python
+environment as KiKit, e.g., via `pip install "kikit[present]"`. PcbDraw is
+required even when you don't present any boards as it also renders the page
+template.
 
 ## Template name/path resolution
 
@@ -37,8 +40,9 @@ to the output directory when rendering the template.
 
 ### HtmlTemplate
 
-Expects an `index.html` file in the root of the template. This is Handlerbars
-template which receives the following dictionary on render:
+Expects an `index.html` file in the root of the template. The file is written in
+a subset of the [Handlebars](https://handlebarsjs.com/) language (see below) and
+receives the following dictionary on render:
 
 ```
 "repo": self.repository,
@@ -52,10 +56,24 @@ template which receives the following dictionary on render:
 
 `boards` is a list of a dictionary with following keys:
 
+- `name` name of the board
+- `comment` comment for the board
 - `front` path to render of the front side
 - `back` path to render of the back side
 - `gerbers` path to archive with gerbers
 - `file` path to `kicad_pcb` file
+
+The template is rendered by PcbDraw, see [its
+documentation](https://github.com/yaqwsx/PcbDraw/blob/master/doc/populate.md#handlebars-template)
+for the supported syntax. In short: `{{value}}`, `{{{html}}}`, `{{#if}}`,
+`{{#unless}}`, `{{#each}}`, `{{else}}` and comments are supported. Inside
+`{{#each boards}}`, names refer to the board; use `../` to reach the values
+outside the loop, e.g., `{{../repo}}`. `description` is already HTML, so insert it
+via `{{{description}}}`.
+
+Unsupported syntax makes the rendering fail with an error. Note that older
+versions of KiKit supported more of Handlebars (e.g., partials, `{{#with}}` or
+`@index`), so custom templates using it have to be adjusted.
 
 See the default template in `kikit/resources/present/templates/default` for a
 starting point for custom templates.

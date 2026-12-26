@@ -469,6 +469,7 @@ def buildTabs(panel: "Panel", substrate: Substrate,
             if t is not None:
                 tabs.append(t)
                 cuts.append(c)
+                panel.boardSubstrate.circles.extend(substrate.circles[-2:] if fillet else [])
         except TabError as e:
             panel._renderLines(
                 [constructArrow(annotation.origin, annotation.direction, fromMm(3), fromMm(1))],
@@ -482,7 +483,7 @@ def addFrameFillets(frameGeometry, boardSubstrates, fillet, panel=None):
     carrying tab annotations, shoot reverse tabs toward the frame and fillet
     them. Returns the modified frame geometry.
 
-    If panel is provided, stores debug geometry (reverse tabs, raw frame) on it.
+    If panel is provided, stores debug geometry and exact fillet arcs on it.
     """
     if panel is not None:
         panel.debugRawFrame.append(frameGeometry)
@@ -512,7 +513,11 @@ def addFrameFillets(frameGeometry, boardSubstrates, fillet, panel=None):
                 )
                 if not crossesOtherBoard:
                     tabs.append(t)
-            except (TabError, TabFilletError):
+                    if panel is not None:
+                        panel.boardSubstrate.circles.extend(frameSubstrate.circles[-2:])
+            except TabError as e:
+                if isinstance(e.__cause__, TabFilletError):
+                    raise
                 pass  # Tab doesn't reach this frame piece (e.g. board-to-board tab)
 
     if panel is not None:
@@ -611,6 +616,7 @@ class Panel:
         self.filename = panelFilename
         self.board = pcbnew.NewBoard(panelFilename)
         self.sourcePaths = set() # A set of all board files that were appended to the panel
+        self._sourceSubstrates = {}
         self.substrates = [] # Substrates of the individual boards; e.g. for masking
         self.boardSubstrate = Substrate([]) # Keep substrate in internal representation,
                                             # Draw it just before saving
@@ -639,6 +645,7 @@ class Panel:
         # KiCAD allows to keep text variables for project. We keep a set of
         # dictionary of variables for each appended board.
         self.projectVars: List[Dict[str, str]] = []
+        self.variants = {}
 
         # We want to prolong dimensions of the panel by the size of fillet or
         # chamfer, thus, we have to remember them
@@ -675,7 +682,8 @@ class Panel:
         pro files.
         """
         panelEdges = self.boardSubstrate.serialize(reconstructArcs)
-        boardsEdges = self._getRefillEdges(reconstructArcs)
+        needsRefill = refillAllZones or len(self.zonesToRefill) > 0
+        boardsEdges = self._getRefillEdges(reconstructArcs) if needsRefill else panelEdges
 
         for e in panelEdges:
             e.SetWidth(edgeWidth)
@@ -717,7 +725,7 @@ class Panel:
         for keepout in keepouts:
             self.board.Remove(keepout)
         # Remove edges
-        for edge in panelEdges:
+        for edge in boardsEdges:
             self.board.Remove(edge)
 
         # Handle zone refilling in a separate board
@@ -831,6 +839,13 @@ class Panel:
         """
         if len(self.sourcePaths) > 1:
             raise RuntimeError("Merging of DRC rules of multiple boards is currently unsupported")
+        if self.variants:
+            with open(self.getProFilepath(), encoding="utf-8") as f:
+                project = json.load(f)
+            project.setdefault("schematic", {})["variants"] = list(self.variants.values())
+            with open(self.getProFilepath(), "w", encoding="utf-8") as f:
+                json.dump(project, f, indent=2)
+
         if len(self.sourcePaths) == 0:
             return # Nothing to merge
 
@@ -1162,7 +1177,26 @@ class Panel:
             raise RuntimeError("Board rotation has to be passed as EDA_ANGLE, not a number")
 
 
+        sourceStat = os.stat(filename)
         board = LoadBoard(str(filename))
+        sourceVariants = [
+            {"name": name, "description": board.GetVariantDescription(name)}
+            for name in (board.GetVariantNamesForUI()[1:]
+                         if hasattr(board, "GetVariantNamesForUI") else [])
+        ]
+        sourceProject = self.getProFilepath(str(filename))
+        if os.path.exists(sourceProject):
+            with open(sourceProject, encoding="utf-8") as f:
+                projectVariants = json.load(f).get("schematic", {}).get("variants")
+            if projectVariants is not None and {
+                v["name"]: v.get("description", "") for v in projectVariants
+            } != {v["name"]: v["description"] for v in sourceVariants}:
+                raise PanelError(f"Variants in {filename} differ from {sourceProject}")
+        for variant in sourceVariants:
+            name = variant["name"]
+            previous = self.variants.get(name.casefold())
+            if previous is not None and previous != variant:
+                raise PanelError(f"Conflicting definitions of variant {name}")
         if inheritDrc:
             self.sourcePaths.add(filename)
         if bakeText:
@@ -1255,8 +1289,23 @@ class Panel:
 
         revertTransformation = makeRevertTransformation(rotationAngle, originPoint, translation)
         try:
-            s = Substrate(edges, 0,
-                revertTransformation=revertTransformation)
+            sourceKey = (os.path.realpath(filename), sourceStat.st_mtime_ns,
+                         sourceStat.st_ctime_ns, sourceStat.st_size,
+                         tuple(enlargedSourceArea.GetPosition()), tuple(enlargedSourceArea.GetSize()),
+                         tuple(originPoint), rotationAngle.AsDegrees(), bakeText, interpretAnnotations)
+            cached = self._sourceSubstrates.get(sourceKey)
+            if cached is None:
+                s = Substrate(edges, 0, revertTransformation=revertTransformation)
+                self._sourceSubstrates[sourceKey] = (s.substrates, tuple(s.circles), tuple(translation))
+            else:
+                polygon, circles, previousTranslation = cached
+                s = Substrate([])
+                s.substrates, s.circles = polygon, list(circles)
+                s.translate(np.array(translation) - previousTranslation)
+                # Integer translation preserves the grid and the original vertex order.
+                s.substrates = shapely.set_precision(s.substrates, 1, mode="pointwise")
+                s.oriented = True
+                s.revertTransformation = revertTransformation
             self.boardSubstrate.union(s)
             self.substrates.append(s)
             self.substrates[-1].annotations = annotations
@@ -1289,8 +1338,16 @@ class Panel:
             pass # Ignore boards without a project
 
         self.projectVars.append(self._readProjectVariables(board))
+        boardBounds = findBoundingBox(edges)
 
-        return findBoundingBox(edges)
+        for variant in sourceVariants:
+            name = variant["name"]
+            if name.casefold() not in self.variants:
+                self.variants[name.casefold()] = variant
+                self.board.AddVariant(name)
+                self.board.SetVariantDescription(name, variant["description"])
+
+        return boardBounds
 
     def _readProjectVariables(self, board: pcbnew.BOARD) -> Dict[str, str]:
         projectPath = self.getProFilepath(board.GetFileName())
