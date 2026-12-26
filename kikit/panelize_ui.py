@@ -77,7 +77,7 @@ class HookPlugin(click.ParamType):
             self.fail(f"{value} is not a valid plugin specification")
         module = specPieces[0]
         pluginName = specPieces[1]
-        arg = "" if len(pieces) == 2 else pieces[1]
+        arg = pieces[1] if len(pieces) == 2 else ""
         return (module, pluginName, arg)
 
 

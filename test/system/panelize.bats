@@ -293,6 +293,23 @@ load common
         $RES/conn.kicad_pcb panel-plugin-fiducials.kicad_pcb
 }
 
+@test "Use hook plugin" {
+    hookPlugin() {
+        kikit panelize \
+            --layout "grid" \
+            --tabs full \
+            --cuts vcuts \
+            --plugin "$1" \
+            $RES/conn.kicad_pcb panel-plugin-hook.kicad_pcb > hook.log
+        # The test plugin prints its argument
+        grep -qxF "Pre panel: $2" hook.log
+    }
+
+    hookPlugin "$RES/testplugin.py.MyPlugin" ""
+    hookPlugin "$RES/testplugin.py.MyPlugin:key: a.b:c" "key: a.b:c"
+    PYTHONPATH="$RES:$PYTHONPATH" hookPlugin "testplugin.MyPlugin:hello" "hello"
+}
+
 @test "Dumping preset" {
     kikit panelize --dump preset.json \
         --layout 'grid; rows: 2; cols: 2; space: 2mm' \
