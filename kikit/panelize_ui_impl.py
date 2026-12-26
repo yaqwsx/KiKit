@@ -10,7 +10,7 @@ from kikit.units import BaseValue, BaseAngle, PercentageValue
 from kikit.panelize_ui_sections import *
 from kikit.substrate import SubstrateNeighbors
 from kikit.common import resolveAnchor
-import commentjson
+from kikit import jsonc
 import enum
 import json
 import csv
@@ -116,7 +116,7 @@ def loadPreset(path):
             raise RuntimeError(f"Uknown built-in preset '{presetName}'")
     try:
         with open(path, "r", encoding="utf-8") as f:
-            preset = commentjson.load(f)
+            preset = jsonc.load(f)
             validatePresetLayout(preset)
             return preset
     except OSError as e:
