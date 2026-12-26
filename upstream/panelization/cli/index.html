@@ -1523,6 +1523,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#dimensions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Dimensions
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#post" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2630,6 +2641,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#dimensions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Dimensions
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#post" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3170,6 +3192,62 @@ via <code>width</code> and <code>height</code>.</p>
 <li><code>threshold</code> – a percentage value that will discard fragments smaller than
   given threshold</li>
 </ul>
+<h3 id="dimensions">Dimensions</h3>
+<p>Draw dimensions of the panel and its features. The dimensions are placed around
+the panel, only their extension lines can reach inside it. They are native KiCAD
+dimensions, so you can edit them further. See the
+<a href="../examples/#dimensions">examples</a>.</p>
+<p>Repeated sizes are drawn only once with a count, e.g., <code>5× 26</code> stands for 5
+columns of boards that are 26 mm wide. Positions of tooling holes and fiducials
+are always drawn without a count; features on the same position share a single
+dimension. Sizes of tooling holes and fiducials are listed in the notes below the
+panel.</p>
+<p><strong>Types</strong>: none (default), auto</p>
+<p><strong>Common options</strong>:</p>
+<p>All dimensions are enabled by default. You can turn the individual ones off:</p>
+<ul>
+<li><code>panel</code> - <code>true</code> or <code>false</code>. Size of the panel.</li>
+<li><code>frame</code> - <code>true</code> or <code>false</code>. Width of the frame or rails and their distance
+  from the boards, both measured at the narrowest place of the rail.</li>
+<li><code>boards</code> - <code>true</code> or <code>false</code>. Size of the boards. If the board is not a
+  rectangle or it is rotated, its bounding box is used.</li>
+<li><code>gaps</code> - <code>true</code> or <code>false</code>. Space between neighboring boards.</li>
+<li><code>tooling</code> - <code>true</code> or <code>false</code>. Position and diameter of the tooling holes.</li>
+<li><code>fiducials</code> - <code>true</code> or <code>false</code>. Position, diameter and mask opening of the
+  fiducials.</li>
+<li><code>vcuts</code> - <code>true</code> or <code>false</code>. Position of V-cuts.</li>
+</ul>
+<p>Other options:</p>
+<ul>
+<li><code>reference</code> - the point from which the positions of tooling holes, fiducials
+  and V-cuts are measured. <code>nearest</code> (default) uses the nearest edge of the
+  panel; V-cuts are dimensioned as a chain (distances between neighboring cuts,
+  repeated ones are drawn once with a count). When you need all positions to
+  share a single origin, use one of the panel corners: <code>tl</code>, <code>tr</code>, <code>bl</code>, <code>br</code>.
+  The corners are corners of the panel bounding box. The option is independent of
+  the option <code>origin</code> in the section <code>post</code>.</li>
+<li><code>layer</code> - layer for the dimensions. Default <code>Dwgs.User</code>. Only <code>Dwgs.User</code>,
+  <code>Cmts.User</code>, <code>Eco1.User</code>, <code>Eco2.User</code> and <code>User.1</code> to <code>User.9</code> are allowed.
+  Note that <code>Cmts.User</code> is usually used for V-cuts and it is a part of the
+  gerbers exported by KiKit (except for OSH Park), so the dimensions would be
+  sent to the manufacturer.</li>
+<li><code>units</code> - <code>mm</code> (default), <code>inch</code> or <code>mils</code>. The values are rounded to 0.01 mm,
+  0.001 inch or 0.1 mil.</li>
+<li><code>textsize</code> - size of the text, at least 0.1 mm. Default <code>1.5mm</code>. It also
+  determines spacing between the dimensions.</li>
+</ul>
+<p>The dimensions do not affect the position of the panel on the page. If they do
+not fit the page, KiKit prints a warning to the console (it is not shown in the
+GUI). In such a case, move the panel or use a bigger page, e.g.,
+<code>--page 'A4; posy: 50mm'</code>, see section <a href="#page">Page</a>.</p>
+<p>The dimensions are drawn before the user script (see section <a href="#post">Post</a>) and
+the <code>finish</code> callback of plugins. Therefore, you can modify the dimensions there,
+but the features you add there are not dimensioned.</p>
+<p>Custom tooling and fiducial plugins are supported as long as the added
+footprints use the standard KiKit references (<code>KiKit_TO_*</code> and <code>KiKit_FID_T_*</code>).
+If the panel has such footprints outside the boards, the ones placed over the
+boards are ignored, as they usually come from a source board that is already a
+panel.</p>
 <h3 id="post">Post</h3>
 <p>Finishing touches to the panel.</p>
 <p><strong>Types</strong>: auto</p>
@@ -3200,7 +3278,9 @@ via <code>width</code> and <code>height</code>.</p>
 <li><code>origin</code> - specify if the auxilary origin an grid origin should be placed. Can
   be one of <code>tl</code>, <code>tr</code>, <code>bl</code>, <code>br</code> (corners), <code>mt</code>, <code>mb</code>, <code>ml</code>, <code>mr</code> (middle of
   sides), <code>c</code> (center). Empty string does not changes the origin.</li>
-<li><code>dimensions</code> - <code>true</code> or <code>false</code>. Draw dimensions with the panel size.</li>
+<li><code>dimensions</code> - deprecated, use the section <a href="#dimensions">Dimensions</a> instead.
+  <code>true</code> or <code>false</code>. Draw dimensions with the panel size. If the section
+  Dimensions is enabled, this option only forces its option <code>panel</code> to <code>true</code>.</li>
 <li><code>edgewidth</code> ­– width of the line for panel edges (that is the lines in the
   <code>Edge.Cuts</code> layer).</li>
 </ul>
