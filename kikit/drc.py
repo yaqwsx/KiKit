@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -17,8 +18,10 @@ from kikit.kicad_cli import findKicadCli
 
 NULL_UUID = "00000000-0000-0000-0000-000000000000"
 
+UUID_PATTERN = re.compile(r"[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
+
 # Types of violations with a single item. KiCAD stores the name of the layer in
-# place of the second one
+# place of the second one. Older versions stored the second item.
 SINGLE_ITEM_TYPES = ("copper_sliver", "generic_warning", "generic_error")
 
 def _splitExclusionFields(type: str, fields: List[str]) -> Tuple[List[str], Optional[str]]:
@@ -26,7 +29,8 @@ def _splitExclusionFields(type: str, fields: List[str]) -> Tuple[List[str], Opti
     Given the fields of a serialized exclusion that follow the position, return
     UUIDs of the items (including the null ones) and name of the layer.
     """
-    if type in SINGLE_ITEM_TYPES and len(fields) == 2 and fields[1] != NULL_UUID:
+    if type in SINGLE_ITEM_TYPES and len(fields) == 2 \
+            and not UUID_PATTERN.fullmatch(fields[1]):
         return fields[:1], fields[1]
     if type == "starved_thermal" and len(fields) == 3:
         return fields[:2], fields[2]
@@ -67,20 +71,31 @@ class DrcReport:
         The violations that KiCAD itself considers excluded are always pruned.
         However, KiCAD misses an exclusion when it reports the related items in
         a different order or when the violation slightly moves. Therefore, the
-        exclusions not used by KiCAD are paired based on the related items. The
-        report does not contain the position of the violation, so each of them
-        prunes only a single violation. Otherwise, it would also hide
-        violations between the same items on other places of the board.
+        exclusions not used by KiCAD are paired based on the related items.
+
+        Each exclusion applies only to a single violation. Otherwise, it would
+        also hide violations between the same items on other places of the
+        board. However, KiCAD reports some violations once per layer, but it
+        can store only a single exclusion for them. The report does not contain
+        the position, so we recognize them by the same description, which
+        usually contains the measured value.
         """
+        def key(violation: CliViolation) -> Tuple[Any, str]:
+            return violation.eqRepr(), violation.description
+
         unused = Counter(x.eqRepr() for x in exclusions)
         for _, violations in self.items():
             unused.subtract(x.eqRepr() for x in violations if x.excluded)
+        # Without related items, we cannot tell the violations apart
+        excluded = set(key(x) for _, violations in self.items()
+                       for x in violations if x.excluded and x.items)
 
         def isExcluded(violation: CliViolation) -> bool:
-            if violation.excluded:
+            if violation.excluded or key(violation) in excluded:
                 return True
             if unused[violation.eqRepr()] > 0:
                 unused[violation.eqRepr()] -= 1
+                excluded.add(key(violation))
                 return True
             return False
 
@@ -153,7 +168,7 @@ def _readExclusionsFromProjectFile(boardFilename: str) -> List[CliDrcExclusion]:
     for e in exclusions:
         items = e.split("|")
         uuids, _ = _splitExclusionFields(items[0], items[3:])
-        uuids = [u for u in uuids if u != NULL_UUID]
+        uuids = [u for u in uuids if u and u != NULL_UUID]
         result.append(CliDrcExclusion(items[0], uuids))
     return result
 
@@ -165,6 +180,17 @@ def _ensureSchematic(boardFile: str) -> None:
     if not any(os.path.exists(base + ext) for ext in (".kicad_sch", ".sch")):
         raise RuntimeError(
             f"Cannot test schematic parity, '{base}.kicad_sch' does not exist")
+
+def _parityTested(output: str, reportFile: str) -> bool:
+    """
+    When kicad-cli cannot read the schematic, it skips the parity test and
+    succeeds. The only trace in the output is a missing line with the number of
+    parity issues. The output is localized, so we can only count the lines with
+    a number: violations, unconnected items and parity issues.
+    """
+    counts = [x for x in output.splitlines()
+              if reportFile not in x and re.fullmatch(r"\D*\d+\D*", x)]
+    return len(counts) >= 3
 
 def _runCliDrc(kicadCli: str, boardFile: str, strict: bool,
                schematicParity: bool = False) -> DrcReport:
@@ -190,6 +216,9 @@ def _runCliDrc(kicadCli: str, boardFile: str, strict: bool,
             raise RuntimeError(
                 f"kicad-cli DRC failed (exit {proc.returncode}): "
                 f"{proc.stderr.strip() or proc.stdout.strip()}")
+        if schematicParity and not _parityTested(proc.stdout, tmpName):
+            raise RuntimeError(
+                f"kicad-cli did not test schematic parity: {proc.stderr.strip()}")
 
         with open(tmpName, encoding="utf-8") as f:
             data = json.load(f)
