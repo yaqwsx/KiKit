@@ -9,12 +9,14 @@ from kikit.common import PKG_BASE
 from .common import initDialog, destroyDialog
 
 class HideReferencesDialog(wx.Dialog):
-    def __init__(self, state, parent=None, board=None, action=None, updateState=None):
+    def __init__(self, state, parent=None, getBoard=lambda: None, action=None, updateState=None):
         wx.Dialog.__init__(self,
             parent,
             title=f'Specify which components to hide (version {kikit.__version__})',
             style=wx.RESIZE_BORDER | wx.DEFAULT_DIALOG_STYLE)
-        self.board = board
+        # The dialog is not modal, so the user can open another board while it is
+        # shown. Therefore, never store the board, always ask for the current one.
+        self.getBoard = getBoard
         self.actionCallback = action
         self.updateStatusCallback = updateState
         self.text = ""
@@ -219,11 +221,12 @@ class HideReferencesDialog(wx.Dialog):
         try:
             regex = re.compile(self.pattern.GetValue())
             self.applyButton.Enable()
-            if not self.board:
+            board = self.getBoard()
+            if not board:
                 self.SetTextPreview("")
             else:
                 refs = []
-                for footprint in self.board.GetFootprints():
+                for footprint in board.GetFootprints():
                     if self.selectedItemOnly and not footprint.IsSelected():
                         continue
 
@@ -257,12 +260,13 @@ class HideReferencesPlugin(pcbnew.ActionPlugin):
 
     def action(self, dialog):
         try:
+            board = dialog.getBoard()
             if dialog.ModifyReferences():
-                modify.references(dialog.board, dialog.GetShowLabels(),
+                modify.references(board, dialog.GetShowLabels(),
                      dialog.GetPattern(), dialog.GetActiveLayers(),
                      dialog.GetSelectedItemOnly())
             if dialog.ModifyValues():
-                modify.values(dialog.board, dialog.GetShowLabels(),
+                modify.values(board, dialog.GetShowLabels(),
                     dialog.GetPattern(), dialog.GetActiveLayers(),
                     dialog.GetSelectedItemOnly())
             pcbnew.Refresh()
@@ -282,7 +286,7 @@ class HideReferencesPlugin(pcbnew.ActionPlugin):
         try:
             dialog = initDialog(lambda: HideReferencesDialog(
                                     state=self._dialogState,
-                                    board=pcbnew.GetBoard(),
+                                    getBoard=pcbnew.GetBoard,
                                     action=lambda d: self.action(d),
                                     updateState=lambda s: self.updateState(s),
                                     parent=pcbnew_window))
@@ -295,8 +299,9 @@ plugin = HideReferencesPlugin
 if __name__ == "__main__":
     import sys
 
+    board = pcbnew.LoadBoard(sys.argv[1])
     dialog = initDialog(lambda: HideReferencesDialog(
                             {},
-                            board=pcbnew.LoadBoard(sys.argv[1]),
+                            getBoard=lambda: board,
                             updateState=print))
     dialog.ShowModal()

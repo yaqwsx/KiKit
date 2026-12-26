@@ -1,3 +1,23 @@
+"""
+Rules for action plugins
+
+The plugins run inside pcbnew and share its board, projects and global state. A
+mistake crashes pcbnew, often much later in an unrelated place. Therefore:
+
+- Never keep a reference to the opened board after control returns to pcbnew
+  (e.g., in a modeless dialog). The user can open another one, call
+  pcbnew.GetBoard() again.
+- Never free items or nets of the opened board (Delete, DeleteAll...). Pcbnew
+  holds pointers to them for undo. Only remove them.
+- The opened board has to have its own project attached when the plugin
+  finishes. Do not link the project with settings of another board, pcbnew would
+  save them.
+- Never load a project as active, KiCAD would unload the one of the opened board.
+  Unload all projects that were loaded by the plugin (pcbnew.LoadBoard loads them
+  too), but detach them from the opened board first.
+- Touch the opened board only from the main thread.
+"""
+
 import wx
 import threading
 

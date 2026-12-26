@@ -17,6 +17,8 @@ import os
 from threading import Thread
 from itertools import chain
 
+PANEL_COPY_NAME = "panel-copy.kicad_pcb"
+
 PLATFORMS = ["Linux/MacOS", "Windows"]
 
 class ExceptionThread(Thread):
@@ -49,6 +51,25 @@ def presetDifferential(source, target):
             result[sectionName] = updateKeys
     return result
 
+
+def releaseProjects(boardFiles, openedProject):
+    """
+    Unload projects that KiCAD loaded together with the given boards, except for
+    the project of the board opened in pcbnew. No board that uses the unloaded
+    projects can be touched afterwards.
+
+    KiCAD considers the first loaded project to be the active one. If we left
+    ours loaded, it would become active once the user opens another board and
+    KiCAD would mix that board with our project.
+    """
+    manager = pcbnew.GetSettingsManager()
+    for boardFile in boardFiles:
+        # KiCAD identifies projects by path without resolving symlinks, but
+        # KiKit also loads them under the resolved path
+        for path in [os.path.abspath(boardFile), os.path.realpath(boardFile)]:
+            project = manager.GetProject(replaceExt(path, ".kicad_pro"))
+            if project is not None and project != openedProject:
+                manager.UnloadProject(project, False)
 
 def transplateBoard(source, target):
     """
@@ -489,11 +510,11 @@ class PanelizeDialog(wx.Dialog):
         # file if we read it directly, but we can always make a copy and
         # read that. Copying a file can be lengthy, so we will copy the
         # file in a thread.
-        copyPanelName = os.path.join(tempdir, "panel-copy.kicad_pcb")
+        copyPanelName = os.path.join(tempdir, PANEL_COPY_NAME)
         shutil.copy(panelFile, copyPanelName)
         try:
-            shutil.copy(replaceExt(panelFile, ".kicad_pro"), replaceExt(copyPanelName, "kicad_pro"))
-            shutil.copy(replaceExt(panelFile, ".kicad_prl"), replaceExt(copyPanelName, "kicad_prl"))
+            shutil.copy(replaceExt(panelFile, ".kicad_pro"), replaceExt(copyPanelName, ".kicad_pro"))
+            shutil.copy(replaceExt(panelFile, ".kicad_prl"), replaceExt(copyPanelName, ".kicad_prl"))
         except FileNotFoundError:
             # We don't care if we didn't manage to copy the files
             pass
@@ -501,6 +522,7 @@ class PanelizeDialog(wx.Dialog):
 
     def OnPanelize(self, event):
         with tempfile.TemporaryDirectory(prefix="kikit") as dirname:
+            loadedBoards = []
             try:
                 self.progressDlg = wx.ProgressDialog(
                     "Running kikit", f"Running KiKit:",
@@ -547,6 +569,9 @@ class PanelizeDialog(wx.Dialog):
                     dlg.Destroy()
                     return
 
+                loadedBoards = [input, panelFile,
+                                os.path.join(dirname, PANEL_COPY_NAME)]
+
                 # We run as much as possible in a separate thread to not stall
                 # the UI...
                 thread = ExceptionThread(target=self._panelizationRoutine,
@@ -579,6 +604,8 @@ class PanelizeDialog(wx.Dialog):
                 self.progressDlg.Hide()
                 self.progressDlg.Destroy()
                 self.progressDlg = None
+                self.temporary_panel = None
+                releaseProjects(loadedBoards, self.board.GetProject())
 
     def populateInitialValue(self, initialPreset=None):
         preset = loadPresetChain([":default"])

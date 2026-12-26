@@ -6,7 +6,7 @@ import pytest
 
 pytest.importorskip("wx")
 
-from kikit.actionPlugins.panelize import transplateBoard
+from kikit.actionPlugins.panelize import releaseProjects, transplateBoard
 
 RESOURCES = Path(__file__).parents[1] / "resources"
 
@@ -37,7 +37,7 @@ def test_transplateBoardKeepsProjectOfTarget(tmp_path):
         assert target.GetProject() == project
         settings = target.GetDesignSettings()
         assert settings.m_MinClearance == 111000 + i
-        # The net settings of the source belong to its project
+        # The net settings of the source are gone once its project is unloaded
         assert settings.m_NetSettings.GetDefaultNetclass().GetClearance() == 123456
 
 
@@ -59,3 +59,17 @@ def test_transplateBoardCreatesOwnNets(tmp_path):
                 net = nets.GetNetItem(x.GetNetCode())
                 assert net.GetNetname() == x.GetNetname()
                 assert x.GetNet().GetBoard().GetFileName() == target.GetFileName()
+
+
+def test_releaseProjects(tmp_path):
+    opened = loadConn(tmp_path / "opened")
+    loaded = loadConn(tmp_path / "loaded")
+    openedPath, loadedPath = opened.GetFileName(), loaded.GetFileName()
+    loaded.ClearProject()
+
+    releaseProjects([openedPath, loadedPath, str(tmp_path / "missing.kicad_pcb")],
+                    opened.GetProject())
+
+    manager = pcbnew.GetSettingsManager()
+    assert manager.GetProject(str(Path(openedPath).with_suffix(".kicad_pro"))) is not None
+    assert manager.GetProject(str(Path(loadedPath).with_suffix(".kicad_pro"))) is None
