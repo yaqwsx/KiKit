@@ -229,7 +229,7 @@ def test_addFrameFilletsDoesNotCrossOtherBoards():
         holeCenters.append(Point(boardWidth / 2, miny + fromMm(4.5)))
 
     frame = box(0, -fromMm(4), boardWidth, -fromMm(2))
-    debugPanel = SimpleNamespace(debugRawFrame=[], debugReverseTabs=[])
+    debugPanel = SimpleNamespace(debugRawFrame=[], debugReverseTabs=[], boardSubstrate=Substrate([]))
     filletedFrame = addFrameFillets(frame, boards, fillet, debugPanel)
     panelGeometry = unary_union(
         [filletedFrame] + [substrate.substrates for substrate in boards]
@@ -237,3 +237,135 @@ def test_addFrameFilletsDoesNotCrossOtherBoards():
 
     assert len(debugPanel.debugReverseTabs) == 1
     assert all(not panelGeometry.contains(center) for center in holeCenters)
+
+
+@pytest.mark.parametrize("split_outline", [False, True])
+def test_circular_board_panel_precision(tmp_path, monkeypatch, split_outline):
+    from collections import Counter
+    from click.testing import CliRunner
+    import numpy as np
+    from kikit.ui import cli
+
+    source = tmp_path / "circle.kicad_pcb"
+    output = tmp_path / "panel.kicad_pcb"
+    board = pcbnew.BOARD()
+    if split_outline:
+        angles = np.linspace(0, 2 * np.pi, 9)
+        points = np.array([fromMm(50), fromMm(50)]) + fromMm(10) * np.column_stack(
+            (np.cos(angles), np.sin(angles)))
+        factory = Substrate([])
+        edges = [factory._constructArc(*points[i:i+3]) for i in range(0, 8, 2)]
+    else:
+        circle = pcbnew.PCB_SHAPE()
+        circle.SetShape(pcbnew.S_CIRCLE)
+        circle.SetLayer(pcbnew.Edge_Cuts)
+        circle.SetCenter(pcbnew.VECTOR2I(fromMm(50), fromMm(50)))
+        circle.SetRadius(fromMm(10))
+        edges = [circle]
+    for edge in edges:
+        edge.SetWidth(fromMm(0.05))
+        board.Add(edge)
+    board.Save(str(source))
+    monkeypatch.setattr("kikit.common.fakeKiCADGui", lambda: None)
+    result = CliRunner().invoke(cli, [
+        "panelize", "--layout", "grid; rows: 2; cols: 3; space: 2mm",
+        "--tabs", "fixed; width: 1.5mm; fillet: 1mm",
+        "--framing", "frame; width: 5mm; space: 3mm",
+        "--post", "reconstructarcs: true; edgewidth: 0.05mm", str(source), str(output)
+    ])
+    assert result.exit_code == 0, result.output
+    panel = pcbnew.LoadBoard(str(output))
+    edges = [e for e in panel.GetDrawings() if e.GetLayer() == pcbnew.Edge_Cuts]
+    endpoints = Counter(tuple(p) for e in edges for p in [e.GetStart(), e.GetEnd()])
+    assert set(endpoints.values()) == {2}
+    arcs = [e for e in edges if e.GetShape() == pcbnew.S_ARC]
+    board_arcs = [e for e in arcs if e.GetRadius() > fromMm(5)]
+    fillets = [e for e in arcs if e.GetRadius() < fromMm(5)]
+    assert len(board_arcs) == 24
+    assert len(fillets) >= 48
+    # Check the saved/reloaded geometry, including KiCad's arc rounding.
+    assert max(abs(e.GetRadius() - fromMm(10)) for e in board_arcs) <= 100
+    assert max(abs(e.GetRadius() - fromMm(1)) for e in fillets) <= 100
+
+
+@pytest.mark.parametrize("angle", [0, 13, 90])
+@pytest.mark.parametrize("curved", [False, True])
+def test_cachedSourceOutlineMatchesReconstruction(tmp_path, angle, curved):
+    import numpy as np
+    import shapely
+    source = tmp_path / "source.kicad_pcb"
+    board = pcbnew.NewBoard(str(source))
+    center = np.array([fromMm(20), fromMm(30)])
+    if curved:
+        shape = pcbnew.PCB_SHAPE(board)
+        shape.SetShape(pcbnew.S_CIRCLE)
+        shape.SetCenter(pcbnew.VECTOR2I(*map(int, center)))
+        shape.SetRadius(fromMm(10))
+        shape.SetLayer(pcbnew.Edge_Cuts)
+        board.Add(shape)
+    else:
+        angles = np.linspace(0, 2 * np.pi, 513)
+        radii = fromMm(10) + fromMm(2) * np.sin(5 * angles)
+        points = np.rint(center + radii[:, None] * np.column_stack((np.cos(angles), np.sin(angles)))).astype(int)
+        for a, b in zip(points, points[1:]):
+            shape = pcbnew.PCB_SHAPE(board)
+            shape.SetShape(pcbnew.S_SEGMENT)
+            shape.SetStart(pcbnew.VECTOR2I(*map(int, a)))
+            shape.SetEnd(pcbnew.VECTOR2I(*map(int, b)))
+            shape.SetLayer(pcbnew.Edge_Cuts)
+            board.Add(shape)
+    board.Save(str(source))
+    cached = Panel(str(tmp_path / "cached.kicad_pcb"))
+    reference = Panel(str(tmp_path / "reference.kicad_pcb"))
+    sourceArea = pcbnew.BOX2I(pcbnew.VECTOR2I(0, 0), pcbnew.VECTOR2I(fromMm(50), fromMm(50)))
+    for x, y in [(50, 50), (100, 100), (150, 75)]:
+        reference._sourceSubstrates.clear()
+        for panel in [cached, reference]:
+            panel.appendBoard(source, pcbnew.VECTOR2I(fromMm(x), fromMm(y)),
+                              sourceArea=sourceArea, rotationAngle=EDA_ANGLE(angle, DEGREES_T))
+        a, b = cached.substrates[-1], reference.substrates[-1]
+        assert a.substrates.equals_exact(b.substrates, 0)
+        assert shapely.get_precision(a.substrates) == shapely.get_precision(b.substrates)
+        assert len(a.circles) == len(b.circles)
+        for ca, cb in zip(a.circles, b.circles):
+            for va, vb in zip(ca, cb):
+                assert np.array_equal(va, vb)
+        probe = (fromMm(x), fromMm(y))
+        assert np.array_equal(a.backToSource(probe), b.backToSource(probe))
+
+    if curved:
+        import os
+        oldStat = source.stat()
+        shape.SetRadius(fromMm(8))
+        board.Save(str(source))
+        os.utime(source, ns=(oldStat.st_atime_ns, oldStat.st_mtime_ns))
+        reference._sourceSubstrates.clear()
+        for panel in [cached, reference]:
+            panel.appendBoard(source, pcbnew.VECTOR2I(fromMm(200), fromMm(125)),
+                              sourceArea=sourceArea, rotationAngle=EDA_ANGLE(angle, DEGREES_T))
+        assert cached.substrates[-1].substrates.equals_exact(reference.substrates[-1].substrates, 0)
+
+
+
+def test_saveWithoutRefillMatchesRefillPath(tmp_path):
+    from collections import Counter
+    source = Path(__file__).parents[1] / "resources/conn.kicad_pcb"
+    snapshots = []
+    for refill in [False, True]:
+        panel = Panel(str(tmp_path / f"panel-{refill}.kicad_pcb"))
+        for x in [50, 100]:
+            panel.appendBoard(source, pcbnew.VECTOR2I(fromMm(x), fromMm(50)))
+        panel.save(reconstructArcs=True, refillAllZones=refill)
+        result = pcbnew.LoadBoard(panel.filename)
+        edges = Counter((s.GetShape(), tuple(s.GetStart()), tuple(s.GetEnd()),
+                         tuple(s.GetCenter()),
+                         s.GetRadius() if s.GetShape() in [pcbnew.S_ARC, pcbnew.S_CIRCLE] else 0, s.GetWidth())
+                        for s in result.GetDrawings() if s.GetLayer() == pcbnew.Edge_Cuts)
+        footprints = sorted((f.GetReference(), tuple(f.GetPosition()), f.GetOrientation().AsDegrees())
+                            for f in result.GetFootprints())
+        nets = sorted(str(n) for n in result.GetNetInfo().NetsByName())
+        project = json.loads(Path(panel.getProFilepath()).read_text())
+        snapshots.append((edges, footprints, nets, project["net_settings"],
+                          project["board"]["design_settings"]))
+        assert not any(s.GetLayer() == pcbnew.Edge_Cuts for s in panel.board.GetDrawings())
+    assert snapshots[0] == snapshots[1]

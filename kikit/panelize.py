@@ -469,6 +469,7 @@ def buildTabs(panel: "Panel", substrate: Substrate,
             if t is not None:
                 tabs.append(t)
                 cuts.append(c)
+                panel.boardSubstrate.circles.extend(substrate.circles[-2:] if fillet else [])
         except TabError as e:
             panel._renderLines(
                 [constructArrow(annotation.origin, annotation.direction, fromMm(3), fromMm(1))],
@@ -482,7 +483,7 @@ def addFrameFillets(frameGeometry, boardSubstrates, fillet, panel=None):
     carrying tab annotations, shoot reverse tabs toward the frame and fillet
     them. Returns the modified frame geometry.
 
-    If panel is provided, stores debug geometry (reverse tabs, raw frame) on it.
+    If panel is provided, stores debug geometry and exact fillet arcs on it.
     """
     if panel is not None:
         panel.debugRawFrame.append(frameGeometry)
@@ -512,7 +513,11 @@ def addFrameFillets(frameGeometry, boardSubstrates, fillet, panel=None):
                 )
                 if not crossesOtherBoard:
                     tabs.append(t)
-            except (TabError, TabFilletError):
+                    if panel is not None:
+                        panel.boardSubstrate.circles.extend(frameSubstrate.circles[-2:])
+            except TabError as e:
+                if isinstance(e.__cause__, TabFilletError):
+                    raise
                 pass  # Tab doesn't reach this frame piece (e.g. board-to-board tab)
 
     if panel is not None:
@@ -611,6 +616,7 @@ class Panel:
         self.filename = panelFilename
         self.board = pcbnew.NewBoard(panelFilename)
         self.sourcePaths = set() # A set of all board files that were appended to the panel
+        self._sourceSubstrates = {}
         self.substrates = [] # Substrates of the individual boards; e.g. for masking
         self.boardSubstrate = Substrate([]) # Keep substrate in internal representation,
                                             # Draw it just before saving
@@ -676,7 +682,8 @@ class Panel:
         pro files.
         """
         panelEdges = self.boardSubstrate.serialize(reconstructArcs)
-        boardsEdges = self._getRefillEdges(reconstructArcs)
+        needsRefill = refillAllZones or len(self.zonesToRefill) > 0
+        boardsEdges = self._getRefillEdges(reconstructArcs) if needsRefill else panelEdges
 
         for e in panelEdges:
             e.SetWidth(edgeWidth)
@@ -718,7 +725,7 @@ class Panel:
         for keepout in keepouts:
             self.board.Remove(keepout)
         # Remove edges
-        for edge in panelEdges:
+        for edge in boardsEdges:
             self.board.Remove(edge)
 
         # Handle zone refilling in a separate board
@@ -1170,6 +1177,7 @@ class Panel:
             raise RuntimeError("Board rotation has to be passed as EDA_ANGLE, not a number")
 
 
+        sourceStat = os.stat(filename)
         board = LoadBoard(str(filename))
         sourceVariants = [
             {"name": name, "description": board.GetVariantDescription(name)}
@@ -1281,8 +1289,23 @@ class Panel:
 
         revertTransformation = makeRevertTransformation(rotationAngle, originPoint, translation)
         try:
-            s = Substrate(edges, 0,
-                revertTransformation=revertTransformation)
+            sourceKey = (os.path.realpath(filename), sourceStat.st_mtime_ns,
+                         sourceStat.st_ctime_ns, sourceStat.st_size,
+                         tuple(enlargedSourceArea.GetPosition()), tuple(enlargedSourceArea.GetSize()),
+                         tuple(originPoint), rotationAngle.AsDegrees(), bakeText, interpretAnnotations)
+            cached = self._sourceSubstrates.get(sourceKey)
+            if cached is None:
+                s = Substrate(edges, 0, revertTransformation=revertTransformation)
+                self._sourceSubstrates[sourceKey] = (s.substrates, tuple(s.circles), tuple(translation))
+            else:
+                polygon, circles, previousTranslation = cached
+                s = Substrate([])
+                s.substrates, s.circles = polygon, list(circles)
+                s.translate(np.array(translation) - previousTranslation)
+                # Integer translation preserves the grid and the original vertex order.
+                s.substrates = shapely.set_precision(s.substrates, 1, mode="pointwise")
+                s.oriented = True
+                s.revertTransformation = revertTransformation
             self.boardSubstrate.union(s)
             self.substrates.append(s)
             self.substrates[-1].annotations = annotations
