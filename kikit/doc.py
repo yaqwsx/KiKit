@@ -1,4 +1,5 @@
 import inspect
+import re
 import tempfile
 import subprocess
 import shutil
@@ -57,16 +58,43 @@ def quoteWindows(args):
             return x
     return [q(x) for x in args]
 
-def panelizeAndDraw(name, command):
+def drawBoard(board, outimage):
+    """
+    Render the board via PcbDraw
+    """
+    subprocess.run(["pcbdraw", "plot", "--vcuts", "Cmts.User", "--silent", board,
+            outimage], check=True, capture_output=True)
+    subprocess.run(["convert", outimage, "-define",
+        "png:include-chunk=none", outimage], check=True, capture_output=True)
+
+def drawDrawing(board, outimage):
+    """
+    Render the outline of the board including the drawings around it (e.g.,
+    dimensions). PcbDraw does not show them.
+    """
+    svg = os.path.splitext(board)[0] + ".svg"
+    subprocess.run(["kicad-cli", "pcb", "export", "svg", "--mode-single",
+        "--page-size-mode", "0", "--exclude-drawing-sheet", "--black-and-white",
+        "--layers", "Edge.Cuts,F.Mask,Dwgs.User,Cmts.User",
+        "--output", svg, board], check=True, capture_output=True,
+        env={**os.environ, "LC_ALL": "C"}) # Do not localize the decimal separator
+    # KiCAD adds invisible text to make SVGs searchable, but ImageMagick shows it
+    with open(svg, encoding="utf-8") as f:
+        content = re.sub(r"<text\b.*?</text>", "", f.read(), flags=re.DOTALL)
+    with open(svg, "w", encoding="utf-8") as f:
+        f.write(content)
+    subprocess.run(["convert", "-density", "200", svg, "-background", "white",
+        "-flatten", "-trim", "+repage", "-bordercolor", "white", "-border", "20",
+        "-colorspace", "gray", "-depth", "8",
+        "-define", "png:include-chunk=none", outimage], check=True, capture_output=True)
+
+def panelizeAndDraw(name, command, draw=drawBoard):
     dirname = tempfile.mkdtemp()
     output = os.path.join(dirname, "x.kicad_pcb")
     try:
         outimage = f"docs/resources/{name}.png"
         subprocess.run(command + [output, "--debug", "trace: true"], check=True, capture_output=True)
-        r = subprocess.run(["pcbdraw", "plot", "--vcuts", "Cmts.User", "--silent", output,
-                outimage], check=True, capture_output=True)
-        subprocess.run(["convert", outimage, "-define",
-            "png:include-chunk=none", outimage], check=True, capture_output=True)
+        draw(output, outimage)
     except subprocess.CalledProcessError as e:
         print("Command: " + " ".join(e.cmd), file=sys.stderr)
         print("Stdout: " + e.stdout.decode("utf8"), file=sys.stderr)
@@ -78,10 +106,11 @@ def panelizeAndDraw(name, command):
 
 runExampleThreads = []
 
-def runBoardExample(name, args):
+def runBoardExample(name, args, draw=drawBoard):
     """
     Run kikit CLI command with args - omitting the output file name. Prints a
-    markdown with the command and includes a generated board image.
+    markdown with the command and includes a generated board image. The image is
+    created by the function draw.
 
     Generating images runs in parallel, so do not forget to invoke
     runBoardExampleJoin() at the end of your script.
@@ -118,7 +147,7 @@ def runBoardExample(name, args):
     print("        ```\n")
     print("    ![{0}](../resources/{0}.png)".format(name))
 
-    t = threading.Thread(target=lambda: panelizeAndDraw(name, realArgs))
+    t = threading.Thread(target=lambda: panelizeAndDraw(name, realArgs, draw))
     t.start()
     global runExampleThreads
     runExampleThreads.append(t)

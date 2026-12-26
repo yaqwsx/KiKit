@@ -559,6 +559,103 @@ of the panel. Let's see an example:
 
     ![examplePanel16](../resources/examplePanel16.png)
 
+## Dimensions
+
+Fab and assembly houses often ask for a drawing of the panel with dimensions.
+KiKit can draw it for you; just enable the section `dimensions`:
+
+!!! example "Panelization command"
+
+    === "Linux/macOS"
+        ```
+        kikit panelize \
+            --layout 'grid; rows: 2; cols: 2; space: 2mm' \
+            --tabs 'fixed; width: 3mm; vcount: 2' \
+            --cuts 'mousebites; drill: 0.5mm; spacing: 1mm; offset: 0.2mm; prolong: 0.5mm' \
+            --framing 'railstb; width: 5mm; space: 3mm;' \
+            --tooling '3hole; hoffset: 2.5mm; voffset: 2.5mm; size: 1.5mm' \
+            --fiducials '3fid; hoffset: 10mm; voffset: 2.5mm; coppersize: 1mm; opening: 2mm;' \
+            --dimensions auto \
+            --post 'millradius: 1mm' \
+            docs/resources/conn.kicad_pcb panel.kicad_pcb
+        ```
+
+    === "Windows"
+        ```
+        kikit panelize ^
+            --layout "grid; rows: 2; cols: 2; space: 2mm" ^
+            --tabs "fixed; width: 3mm; vcount: 2" ^
+            --cuts "mousebites; drill: 0.5mm; spacing: 1mm; offset: 0.2mm; prolong: 0.5mm" ^
+            --framing "railstb; width: 5mm; space: 3mm;" ^
+            --tooling "3hole; hoffset: 2.5mm; voffset: 2.5mm; size: 1.5mm" ^
+            --fiducials "3fid; hoffset: 10mm; voffset: 2.5mm; coppersize: 1mm; opening: 2mm;" ^
+            --dimensions auto ^
+            --post "millradius: 1mm" ^
+            docs/resources/conn.kicad_pcb panel.kicad_pcb
+        ```
+
+    ![examplePanelDimensions1](../resources/examplePanelDimensions1.png)
+
+The picture shows only the board outline, the openings in the solder mask and
+the drawings. The dimensions are placed around the panel and repeated sizes
+(e.g., of the boards) are drawn only once with a count. They are ordinary KiCAD
+dimensions in the layer `Dwgs.User`, so you can move or delete them in the
+panel. You can choose a different layer via the option `layer`.
+
+The layer `Dwgs.User` is not a part of the gerbers exported by KiKit. To get a
+PDF for your manufacturer, plot it from KiCAD or run:
+
+```
+kicad-cli pcb export pdf --mode-single --layers Edge.Cuts,F.Mask,Dwgs.User,Cmts.User --output panel.pdf panel.kicad_pcb
+```
+
+By default, KiKit draws all dimensions it can. It measures the position of the
+holes and fiducials from the nearest edge of the panel and V-cuts as a chain. You
+can turn off the dimensions you do not need, and you can measure all positions
+from a single corner of the panel via `reference`.
+
+If the dimensions do not fit the page, KiKit warns you. In such a case, move the
+panel via the section `page`.
+
+Let's see it all on a panel with V-cuts, where we are not interested in the size
+of the boards and the space between them:
+
+!!! example "Panelization command"
+
+    === "Linux/macOS"
+        ```
+        kikit panelize \
+            --layout 'grid; rows: 2; cols: 2; space: 2mm' \
+            --tabs 'fixed; hwidth: 10mm; vwidth: 15mm' \
+            --cuts vcuts \
+            --framing 'railstb; width: 5mm; space: 3mm;' \
+            --tooling '4hole; hoffset: 2.5mm; voffset: 2.5mm; size: 1.5mm' \
+            --dimensions 'auto; reference: bl; boards: false; gaps: false' \
+            --page 'A4; posy: 50mm' \
+            --post 'millradius: 1mm' \
+            docs/resources/conn.kicad_pcb panel.kicad_pcb
+        ```
+
+    === "Windows"
+        ```
+        kikit panelize ^
+            --layout "grid; rows: 2; cols: 2; space: 2mm" ^
+            --tabs "fixed; hwidth: 10mm; vwidth: 15mm" ^
+            --cuts vcuts ^
+            --framing "railstb; width: 5mm; space: 3mm;" ^
+            --tooling "4hole; hoffset: 2.5mm; voffset: 2.5mm; size: 1.5mm" ^
+            --dimensions "auto; reference: bl; boards: false; gaps: false" ^
+            --page "A4; posy: 50mm" ^
+            --post "millradius: 1mm" ^
+            docs/resources/conn.kicad_pcb panel.kicad_pcb
+        ```
+
+    ![examplePanelDimensions2](../resources/examplePanelDimensions2.png)
+
+See the [documentation](cli.md#dimensions) for the list of all dimensions and
+options.
+
+
 ## Advanced features & layouts
 
 It is possible that you have some critical features you want to avoid with tabs.
