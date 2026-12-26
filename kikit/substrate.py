@@ -116,8 +116,12 @@ def isValidPcbShape(g):
     Currently, we are aware of a single case of an invalid pcb_shape -- line
     with zero length. Unfortunately, KiCAD does not discard such lines when
     saving. Therefore, we have to check it.
+
+    Only lines with ends that coincide when searching for rings are invalid;
+    skipping any longer line would make the outline discontinuous.
     """
-    return g.GetShape() != pcbnew.S_SEGMENT or g.GetLength() >= fromMm(0.001)
+    return g.GetShape() != pcbnew.S_SEGMENT or \
+        roundPoint(getStartPoint(g)) != roundPoint(getEndPoint(g))
 
 def extractRings(geometryList):
     """
