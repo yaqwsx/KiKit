@@ -1711,7 +1711,9 @@ command for each supported fabrication house.</p>
 <ul>
 <li><code>--drc\--no-drc</code> (default <code>--drc</code>). Check for DRC violations before exporting
   the files. With this options, you won't send a board that fails DRC to your
-  manufacturer.</li>
+  manufacturer. The check is performed by <code>kicad-cli</code>. KiKit chooses the one with
+  the same version as the used <code>pcbnew</code> module. If you want to use a different
+  one, set the environment variable <code>KICAD_CLI</code> to its path.</li>
 <li><code>--nametemplate &lt;str&gt;</code>:  If you want to name your files differently, specify
   this option. This option takes a string that should contain <code>{}</code>. This string
   will be replaced by <code>gerber</code>, <code>pos</code> or <code>bom</code> in the out file names. The
