@@ -157,7 +157,17 @@ def _readExclusionsFromProjectFile(boardFilename: str) -> List[CliDrcExclusion]:
         result.append(CliDrcExclusion(items[0], uuids))
     return result
 
-def _runCliDrc(kicadCli: str, boardFile: str, strict: bool) -> DrcReport:
+def _ensureSchematic(boardFile: str) -> None:
+    """
+    Without the schematic, kicad-cli skips the parity test and succeeds
+    """
+    base = os.path.splitext(boardFile)[0]
+    if not any(os.path.exists(base + ext) for ext in (".kicad_sch", ".sch")):
+        raise RuntimeError(
+            f"Cannot test schematic parity, '{base}.kicad_sch' does not exist")
+
+def _runCliDrc(kicadCli: str, boardFile: str, strict: bool,
+               schematicParity: bool = False) -> DrcReport:
     """Run DRC via kicad-cli and return a DrcReport with CliViolation objects."""
     with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as tmp:
         tmpName = tmp.name
@@ -170,6 +180,8 @@ def _runCliDrc(kicadCli: str, boardFile: str, strict: bool) -> DrcReport:
                "--exit-code-violations"]
         if strict:
             cmd.append("--all-track-errors")
+        if schematicParity:
+            cmd.append("--schematic-parity")
         cmd.append(boardFile)
 
         proc = subprocess.run(cmd, capture_output=True, text=True)
@@ -246,14 +258,17 @@ def readBoardDrcExclusions(board: pcbnew.BOARD) -> List[DrcExclusion]:
         exclusions = [x[0] for x in exclusions]
     return [deserializeExclusion(e, board) for e in exclusions]
 
-def runImpl(board, useMm, ignoreExcluded, strict, level, yieldViolation):
+def runImpl(board, useMm, ignoreExcluded, strict, level, yieldViolation,
+            schematicParity=False):
     import faulthandler
     faulthandler.enable(sys.stderr)
 
     units = EDA_UNITS_MM if useMm else EDA_UNITS_INCH
     boardFile = board.GetFileName()
 
-    report = _runCliDrc(findKicadCli(), boardFile, strict)
+    if schematicParity:
+        _ensureSchematic(boardFile)
+    report = _runCliDrc(findKicadCli(), boardFile, strict, schematicParity)
     if ignoreExcluded:
         report.pruneExclusions(_readExclusionsFromProjectFile(boardFile))
 
@@ -261,7 +276,7 @@ def runImpl(board, useMm, ignoreExcluded, strict, level, yieldViolation):
     errorName = {
         "drc": "DRC violations",
         "unconnected": "unconnected pads",
-        "footprint": "footprints errors"
+        "footprint": "schematic parity issues"
     }
     for k, v in report.items():
         if len(v) == 0:

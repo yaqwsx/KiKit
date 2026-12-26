@@ -79,3 +79,33 @@ EOF
     [[ "$output" == *"An error occurred: "*"missing.kicad_pcb"* ]]
     [[ "$output" != *"Traceback"* ]]
 }
+
+@test "DRC tests schematic parity on request" {
+    PROJECT=assembly_project_1_KiCAD7
+    cp -r $RES/$PROJECT parity
+    # Remove a footprint from the board; by default, it is reported as a warning
+    python3 - parity/$PROJECT <<EOF
+import sys
+import pcbnew
+
+board = pcbnew.LoadBoard(sys.argv[1] + ".kicad_pcb")
+board.Delete(list(board.GetFootprints())[0])
+board.Save(sys.argv[1] + ".kicad_pcb")
+EOF
+
+    run kikit drc run --level warning parity/$PROJECT.kicad_pcb
+    echo "Report without parity\n: $output"
+    [[ "$output" != *"[missing_footprint]"* ]]
+
+    run kikit drc run --level warning --schematicParity parity/$PROJECT.kicad_pcb
+    echo "Report with parity\n: $output"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"schematic parity issues"* ]]
+    [[ "$output" == *"[missing_footprint]"* ]]
+
+    rm parity/$PROJECT.kicad_sch
+    run kikit drc run --schematicParity parity/$PROJECT.kicad_pcb
+    echo "Report without the schematic\n: $output"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"An error occurred: Cannot test schematic parity"* ]]
+}
