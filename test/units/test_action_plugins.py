@@ -6,7 +6,8 @@ import pytest
 
 pytest.importorskip("wx")
 
-from kikit.actionPlugins.panelize import releaseProjects, transplateBoard
+from kikit.actionPlugins.panelize import (canBeReplaced,
+    drawTemporaryNotification, releaseProjects, transplateBoard)
 
 RESOURCES = Path(__file__).parents[1] / "resources"
 
@@ -73,3 +74,15 @@ def test_releaseProjects(tmp_path):
     manager = pcbnew.GetSettingsManager()
     assert manager.GetProject(str(Path(openedPath).with_suffix(".kicad_pro"))) is not None
     assert manager.GetProject(str(Path(loadedPath).with_suffix(".kicad_pro"))) is None
+
+
+def test_canBeReplaced(tmp_path):
+    opened = pcbnew.NewBoard(str(tmp_path / "opened.kicad_pcb"))
+    source = loadConn(tmp_path / "source")
+    assert canBeReplaced(opened)
+    assert not canBeReplaced(source)
+
+    transplateBoard(source, opened)
+    assert not canBeReplaced(opened)
+    drawTemporaryNotification(opened, "panel.kicad_pcb")
+    assert canBeReplaced(opened)

@@ -18,6 +18,7 @@ from threading import Thread
 from itertools import chain
 
 PANEL_COPY_NAME = "panel-copy.kicad_pcb"
+PREVIEW_NOTICE = "PREVIEW ONLY."
 
 PLATFORMS = ["Linux/MacOS", "Windows"]
 
@@ -134,6 +135,15 @@ def transplateBoard(source, target):
     target.SynchronizeNetsAndNetClasses(False)
 
 
+def canBeReplaced(board):
+    """
+    Decide if the board opened in pcbnew can be replaced by a preview: it is
+    either empty, or it already is a preview.
+    """
+    return board.IsEmpty() or any(
+        isinstance(x, pcbnew.PCB_TEXT) and x.GetText().startswith(PREVIEW_NOTICE)
+        for x in board.GetDrawings())
+
 def drawTemporaryNotification(board, sourceFilename):
     try:
         bbox = findBoardBoundingBox(board)
@@ -147,7 +157,7 @@ def drawTemporaryNotification(board, sourceFilename):
 
     text = pcbnew.PCB_TEXT(board)
     text.SetLayer(pcbnew.Margin)
-    text.SetText(f"PREVIEW ONLY. PANEL SAVED IN {sourceFilename}")
+    text.SetText(f"{PREVIEW_NOTICE} PANEL SAVED IN {sourceFilename}")
     text.SetPosition(pcbnew.VECTOR2I(bbox.GetX() + bbox.GetWidth() // 2, bbox.GetY() + bbox.GetHeight()) + pcbnew.VECTOR2I(0, fromMm(2)))
     text.SetTextThickness(fromMm(0.4))
     text.SetTextSize(pcbnew.VECTOR2I(fromMm(3), fromMm(3)))
@@ -340,7 +350,6 @@ class PanelizeDialog(wx.Dialog):
         self.Bind(wx.EVT_CLOSE, self.OnClose, id=self.GetId())
 
         self.board = board
-        self.dirty = False
         self.progressDlg = None
         self.lastPulse = time.time()
 
@@ -594,7 +603,6 @@ class PanelizeDialog(wx.Dialog):
                 self._updatePanelizationProgress("Pcbnew will now refresh panel, the UI might freeze", force=True)
                 pcbnew.Refresh()
                 self._updatePanelizationProgress("Done", force=True)
-                self.dirty = True
             except Exception as e:
                 dlg = wx.MessageDialog(
                     None, f"Cannot perform:\n\n{e}", "Error", wx.OK)
@@ -754,7 +762,6 @@ class PanelizePlugin(pcbnew.ActionPlugin):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.preset = {}
-        self.dirty = False
 
     def defaults(self):
         self.name = "KiKit: Panelize PCB"
@@ -766,22 +773,20 @@ class PanelizePlugin(pcbnew.ActionPlugin):
     def Run(self):
         try:
             dialog = None
-            if not self.dirty and not pcbnew.GetBoard().IsEmpty():
+            if not canBeReplaced(pcbnew.GetBoard()):
                 dlg = wx.MessageDialog(
                     None,
-                    "The currently opened board is not empty and it will be " + \
-                    "replaced by the panel. Do you wish to continue?\n\n" + \
-                    "Note that the panelization tool is supposed to be invoked from a stand-alone pcbnew instance.",
-                    "Confirm",
-                    wx.YES_NO | wx.NO_DEFAULT | wx.ICON_QUESTION)
-                ret = dlg.ShowModal()
+                    "The currently opened board is not empty. Cannot continue, " + \
+                    "as the board would be replaced by a preview of the panel.\n\n" + \
+                    "Please, run the panelization tool from a stand-alone pcbnew " + \
+                    "instance with no board opened.",
+                    "Error", wx.OK | wx.ICON_ERROR)
+                dlg.ShowModal()
                 dlg.Destroy()
-                if ret == wx.ID_NO:
-                    return
+                return
             dialog = initDialog(lambda: PanelizeDialog(None, pcbnew.GetBoard(), self.preset))
             dialog.ShowModal()
             self.preset = dialog.collectPreset(includeInput=True)
-            self.dirty = self.dirty or dialog.dirty
         except Exception as e:
             dlg = wx.MessageDialog(
                 None, f"Cannot perform: {e}", "Error", wx.OK)
