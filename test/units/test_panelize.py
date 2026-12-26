@@ -89,6 +89,15 @@ def test_makeVCutsIgnoresEmptyGeometry(tmp_path):
     assert panel.vVCuts == set()
 
 
+def test_saveLeavesNoProjectLockFile(tmp_path):
+    panel = Panel(str(tmp_path / "panel.kicad_pcb"))
+    panel.appendSubstrate(box(0, 0, fromMm(20), fromMm(20)))
+
+    panel.save()
+
+    assert list(tmp_path.glob("*.lck")) == []
+
+
 @pytest.mark.skipif(not hasattr(pcbnew.BOARD, "AddVariant"), reason="requires KiCad 10")
 @pytest.mark.parametrize("inherit_drc", [True, False])
 def test_panel_preserves_variants(tmp_path, inherit_drc):
