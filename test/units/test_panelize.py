@@ -8,9 +8,9 @@ from kikit.common import KiAngle, fromMm
 from kikit.panelize import (
     Panel, GridPlacerBase, BasicGridPosition, OddEvenRowsPosition, addFrameFillets,
     OddEvenColumnPosition, OddEvenRowsColumnsPosition, prolongCut,
-    netClassesDefaultFirst, renameRefs
+    netClassesDefaultFirst, renameRefs, cropZoneByPolygon, splitZoneByOutlines
 )
-from kikit.substrate import Substrate
+from kikit.substrate import Substrate, linestringToKicad
 from shapely.geometry import LineString, Point, box
 from shapely.ops import unary_union
 from math import sqrt
@@ -485,3 +485,280 @@ def test_bake_ref_keeps_hidden_references_hidden():
     assert [x.GetText() for x in board.GetDrawings()] == ["R1"]
     assert {x.GetReference(): x.Reference().IsVisible()
             for x in board.GetFootprints()} == {"B0-R1": False, "B0-R2": False}
+
+
+# U-shaped board; its arms are 10 and 8 mm wide
+SPLIT_BOARD = [(0, 0), (10, 0), (10, 15), (22, 15), (22, 0), (30, 0), (30, 20), (0, 20)]
+
+def mm(x, y):
+    return pcbnew.VECTOR2I(fromMm(x), fromMm(y))
+
+def buildSplitZoneBoard(path, pads=(), bottomPads=(), islandRemoval=pcbnew.ISLAND_REMOVAL_MODE_ALWAYS,
+                        zoneArea=(-2, -2, 32, 5), ruleArea=False, layers=(pcbnew.F_Cu,)):
+    """
+    Build a board with a filled zone over both arms of the board
+    """
+    board = pcbnew.NewBoard(str(path))
+    for start, end in zip(SPLIT_BOARD, SPLIT_BOARD[1:] + SPLIT_BOARD[:1]):
+        edge = pcbnew.PCB_SHAPE(board)
+        edge.SetShape(pcbnew.SHAPE_T_SEGMENT)
+        edge.SetLayer(pcbnew.Edge_Cuts)
+        edge.SetStart(mm(*start))
+        edge.SetEnd(mm(*end))
+        board.Add(edge)
+    net = pcbnew.NETINFO_ITEM(board, "GND")
+    board.Add(net)
+    for x, y in [*pads, *bottomPads]:
+        footprint = pcbnew.FOOTPRINT(board)
+        pad = pcbnew.PAD(footprint)
+        pad.SetShape(pcbnew.PAD_SHAPE_CIRCLE)
+        pad.SetAttribute(pcbnew.PAD_ATTRIB_PTH)
+        pad.SetSize(mm(1.6, 1.6))
+        pad.SetDrillSize(mm(0.8, 0.8))
+        pad.SetLayerSet(pcbnew.PAD.PTHMask())
+        if (x, y) in bottomPads:
+            pad.SetAttribute(pcbnew.PAD_ATTRIB_SMD)
+            layerSet = pcbnew.LSET()
+            layerSet.AddLayer(pcbnew.B_Cu)
+            pad.SetLayerSet(layerSet)
+        footprint.Add(pad)
+        board.Add(footprint)
+        footprint.SetPosition(mm(x, y))
+        pad.SetNet(net)
+    zone = pcbnew.ZONE(board)
+    layerSet = pcbnew.LSET()
+    for layer in layers:
+        layerSet.AddLayer(layer)
+    zone.SetLayerSet(layerSet)
+    zone.Outline().AddOutline(linestringToKicad(
+        box(*[fromMm(x) for x in zoneArea]).exterior))
+    zone.SetNet(net)
+    zone.SetIslandRemovalMode(islandRemoval)
+    zone.SetIsRuleArea(ruleArea)
+    board.Add(zone)
+    board.BuildConnectivity()
+    pcbnew.ZONE_FILLER(board).Fill(board.Zones())
+    board.Save(str(path))
+    return board
+
+def panelizeSplitZone(tmp_path, refill, rotation=0, **kwargs):
+    """
+    Return list of (outline area, filled area) in mm^2 per zone in saved panel
+    """
+    # The board has to outlive the panel, KiCAD ties it to the project
+    source = buildSplitZoneBoard(tmp_path / "board.kicad_pcb", **kwargs)
+    panel = Panel(str(tmp_path / "panel.kicad_pcb"))
+    panel.appendBoard(str(tmp_path / "board.kicad_pcb"), mm(50, 50),
+                      tolerance=fromMm(5),
+                      rotationAngle=EDA_ANGLE(rotation, DEGREES_T))
+    panel.save(refillAllZones=refill)
+    result = pcbnew.LoadBoard(str(tmp_path / "panel.kicad_pcb"))
+    assert all(z.Outline().OutlineCount() == 1 for z in result.Zones())
+    return sorted(((z.Outline().Area() / 1e12,
+                    sum(z.GetFilledPolysList(l).Area() / 1e12
+                        for l in z.GetLayerSet().Seq()))
+                   for z in result.Zones()), reverse=True)
+
+
+@pytest.mark.parametrize("refill", [False, True])
+@pytest.mark.parametrize("rotation", [0, 90])
+def test_split_zone_survives_save(tmp_path, refill, rotation):
+    zones = panelizeSplitZone(tmp_path, refill, rotation, pads=[(5, 2.5), (26, 2.5)])
+    assert [a for a, _ in zones] == pytest.approx([50, 40], abs=0.1)
+    # Each zone has only its own fill
+    assert all(0.6 * area < fill < area for area, fill in zones)
+
+
+@pytest.mark.parametrize("refill", [False, True])
+@pytest.mark.parametrize("pad, area", [((5, 2.5), 50), ((26, 2.5), 40)])
+def test_split_zone_keeps_islands_removed(tmp_path, refill, pad, area):
+    zones = panelizeSplitZone(tmp_path, refill, pads=[pad])
+    assert [a for a, _ in zones] == pytest.approx([area], abs=0.1)
+    assert 0.6 * area < zones[0][1] < area
+
+
+def test_split_zone_removes_islands_per_layer(tmp_path):
+    # The right arm is connected only on the bottom
+    source = buildSplitZoneBoard(tmp_path / "board.kicad_pcb", pads=[(5, 2.5)],
+                                 bottomPads=[(26, 2.5)], layers=(pcbnew.F_Cu, pcbnew.B_Cu))
+    panel = Panel(str(tmp_path / "panel.kicad_pcb"))
+    panel.appendBoard(str(tmp_path / "board.kicad_pcb"), mm(50, 50), tolerance=fromMm(5))
+    zones = sorted(panel.board.Zones(), key=lambda z: z.Outline().Area(), reverse=True)
+    assert [list(z.GetLayerSet().Seq()) for z in zones] == [
+        [pcbnew.F_Cu, pcbnew.B_Cu], [pcbnew.B_Cu]]
+
+
+def test_split_zone_keeps_requested_islands(tmp_path):
+    zones = panelizeSplitZone(tmp_path, True, pads=[(5, 2.5)],
+                              islandRemoval=pcbnew.ISLAND_REMOVAL_MODE_NEVER)
+    assert [a for a, _ in zones] == pytest.approx([50, 40], abs=0.1)
+    assert all(fill > 0.6 * area for area, fill in zones)
+
+
+def test_split_rule_area(tmp_path):
+    zones = panelizeSplitZone(tmp_path, True, ruleArea=True)
+    assert [a for a, _ in zones] == pytest.approx([50, 40], abs=0.1)
+
+
+@pytest.mark.parametrize("zoneArea", [
+    (12, 2, 20, 8),  # In the notch
+    (10, 2, 20, 8),  # In the notch, touching an edge
+    (10, 2, 22, 8)]) # In the notch, touching two edges
+def test_zone_outside_board_is_dropped(tmp_path, zoneArea):
+    assert panelizeSplitZone(tmp_path, True, zoneArea=zoneArea) == []
+
+
+@pytest.mark.parametrize("x", [5, 26])
+def test_split_zone_keeps_drc_exclusions(tmp_path, x):
+    source = buildSplitZoneBoard(tmp_path / "board.kicad_pcb", pads=[(5, 2.5), (26, 2.5)])
+    zoneId = source.Zones()[0].m_Uuid.AsString()
+    exclusion = f"isolated_copper|{fromMm(x)}|{fromMm(1)}|{zoneId}|00000000-0000-0000-0000-000000000000"
+    resources = Path(__file__).parent.parent / "resources"
+    project = json.loads((resources / "conn.kicad_pro").read_text(encoding="utf-8"))
+    project["board"]["design_settings"]["drc_exclusions"] = [exclusion]
+    (tmp_path / "board.kicad_pro").write_text(json.dumps(project), encoding="utf-8")
+    panel = Panel(str(tmp_path / "panel.kicad_pcb"))
+    panel.appendBoard(str(tmp_path / "board.kicad_pcb"), mm(50, 50), tolerance=fromMm(5))
+    (mapped,) = panel.drcExclusions
+    (zoneItem,) = mapped.objects
+    zones = {z.m_Uuid.AsString(): z for z in panel.board.Zones()}
+    assert zones[zoneItem.m_Uuid.AsString()].Outline().Contains(mapped.position)
+
+
+def buildFilledZone(outline, fills):
+    """
+    Build a zone with given fill; fills is a dictionary layer -> list of islands
+    """
+    board = pcbnew.BOARD()
+    net = pcbnew.NETINFO_ITEM(board, "GND")
+    board.Add(net)
+    zone = pcbnew.ZONE(board)
+    zone.SetNet(net)
+    layerSet = pcbnew.LSET()
+    for layer in fills:
+        layerSet.AddLayer(layer)
+    zone.SetLayerSet(layerSet)
+    zone.Outline().AddOutline(linestringToKicad(outline.exterior))
+    for layer, islands in fills.items():
+        polys = pcbnew.SHAPE_POLY_SET()
+        for island in islands:
+            polys.AddOutline(linestringToKicad(island.exterior))
+        zone.SetFilledPolysList(layer, polys)
+    zone.SetIsFilled(True)
+    board.Add(zone)
+    return board, zone
+
+def mmBox(*args):
+    return box(*[fromMm(x) for x in args])
+
+def fillAreas(zones):
+    return [{l: round(z.GetFilledPolysList(l).Area() / 1e12, 1) for l in z.GetLayerSet().Seq()}
+            for z in zones]
+
+ARMS = unary_union([mmBox(0, 0, 10, 5), mmBox(22, 0, 30, 5)])
+
+def test_crop_zone_keeps_in_place_behavior():
+    # Third-party scripts can ignore the result
+    board, zone = buildFilledZone(mmBox(-2, -2, 32, 5), {pcbnew.F_Cu: [mmBox(23, 1, 29, 4)]})
+    assert cropZoneByPolygon(zone, ARMS) is None
+    assert zone.Outline().OutlineCount() == 2
+    assert fillAreas([zone]) == [{pcbnew.F_Cu: 18}]
+
+
+def test_split_zone_with_hole():
+    board, zone = buildFilledZone(mmBox(-2, -2, 32, 5), {pcbnew.F_Cu: []})
+    zone.Outline().AddHole(linestringToKicad(mmBox(3, 1, 5, 3).exterior))
+    cropZoneByPolygon(zone, ARMS)
+    zones = splitZoneByOutlines(zone)
+    assert zones[0].m_Uuid.AsString() == zone.m_Uuid.AsString()
+    assert sorted((round(z.Outline().Area() / 1e12, 1), z.Outline().HoleCount(0))
+                  for z in zones) == [(40, 0), (46, 1)]
+
+
+def test_split_zone_with_emptied_layer():
+    # KiCad 9 can remove all the islands from a layer when the zone is connected
+    # on another one
+    board, zone = buildFilledZone(mmBox(-2, -2, 32, 5), {
+        pcbnew.F_Cu: [], pcbnew.B_Cu: [mmBox(1, 1, 9, 4)]})
+    cropZoneByPolygon(zone, ARMS)
+    assert fillAreas(splitZoneByOutlines(zone)) == [{pcbnew.F_Cu: 0, pcbnew.B_Cu: 24}]
+
+
+def test_split_zone_with_outdated_fill():
+    # The fill was created before the notch was added
+    board, zone = buildFilledZone(mmBox(-2, -2, 32, 5), {pcbnew.F_Cu: [mmBox(1, 1, 29, 4)]})
+    cropZoneByPolygon(zone, ARMS)
+    areas = fillAreas(splitZoneByOutlines(zone))
+    assert sorted(a[pcbnew.F_Cu] for a in areas) == [21, 27]
+
+
+@pytest.mark.parametrize("connection", ["pad", "via", "track", "shape", "other net", "other layer"])
+def test_split_zone_keeps_connected_piece(connection):
+    # The item was added after the zone was filled
+    board, zone = buildFilledZone(mmBox(-2, -2, 32, 5), {pcbnew.F_Cu: [mmBox(1, 1, 9, 4)]})
+    if connection == "pad":
+        footprint = pcbnew.FOOTPRINT(board)
+        board.Add(footprint)
+        item = pcbnew.PAD(footprint)
+        item.SetSize(mm(1, 1))
+        item.SetLayerSet(pcbnew.PAD.SMDMask())
+        footprint.Add(item)
+        item.SetPosition(mm(26, 2.5))
+    elif connection == "via":
+        item = pcbnew.PCB_VIA(board)
+        item.SetPosition(mm(26, 2.5))
+        board.Add(item)
+    elif connection == "shape":
+        item = pcbnew.PCB_SHAPE(board, pcbnew.SHAPE_T_SEGMENT)
+        item.SetStart(mm(26, 2.5))
+        item.SetEnd(mm(26, 18))
+        item.SetLayer(pcbnew.F_Cu)
+        board.Add(item)
+    else:
+        item = pcbnew.PCB_TRACK(board)
+        item.SetStart(mm(26, 2.5))
+        item.SetEnd(mm(26, 18))
+        item.SetLayer(pcbnew.B_Cu if connection == "other layer" else pcbnew.F_Cu)
+        board.Add(item)
+    if connection != "other net":
+        item.SetNet(zone.GetNet())
+    cropZoneByPolygon(zone, ARMS)
+    kept = {"pad": 2, "via": 2, "track": 2, "shape": 2}.get(connection, 1)
+    assert len(splitZoneByOutlines(zone, [item])) == kept
+
+
+def test_split_zone_keeps_pieces_when_islands_are_not_removed():
+    board, zone = buildFilledZone(mmBox(-2, -2, 32, 5), {pcbnew.F_Cu: [mmBox(1, 1, 9, 4)]})
+    zone.SetIslandRemovalMode(pcbnew.ISLAND_REMOVAL_MODE_NEVER)
+    cropZoneByPolygon(zone, ARMS)
+    assert len(splitZoneByOutlines(zone)) == 2
+
+
+def test_split_zone_filled_only_on_other_board():
+    board, zone = buildFilledZone(mmBox(-2, -2, 60, 5), {pcbnew.F_Cu: [mmBox(40, 1, 50, 4)]})
+    cropZoneByPolygon(zone, ARMS)
+    assert splitZoneByOutlines(zone) == []
+
+
+def test_split_zone_ignores_slivers():
+    board, zone = buildFilledZone(mmBox(-2, -2, 32, 5), {pcbnew.F_Cu: []})
+    cropZoneByPolygon(zone, unary_union([ARMS, box(fromMm(12), 0, fromMm(12) + 2, fromMm(5))]))
+    assert zone.Outline().OutlineCount() == 3
+    assert len(splitZoneByOutlines(zone)) == 2
+
+
+def test_split_zone_ignores_fill_of_other_board():
+    board, zone = buildFilledZone(mmBox(-2, -2, 60, 5), {
+        pcbnew.F_Cu: [mmBox(1, 1, 9, 4), mmBox(40, 1, 50, 4)]})
+    cropZoneByPolygon(zone, ARMS)
+    assert fillAreas(splitZoneByOutlines(zone)) == [{pcbnew.F_Cu: 24}]
+
+
+def test_split_zone_keeps_island_flags():
+    board, zone = buildFilledZone(mmBox(-2, -2, 32, 5), {
+        pcbnew.F_Cu: [mmBox(1, 1, 9, 4), mmBox(23, 1, 29, 4)]})
+    zone.SetIsIsland(pcbnew.F_Cu, 1)
+    cropZoneByPolygon(zone, ARMS)
+    flags = {fill[pcbnew.F_Cu]: z.IsIsland(pcbnew.F_Cu, 0)
+             for z in splitZoneByOutlines(zone) for fill in fillAreas([z])}
+    assert flags == {24: False, 18: True}
