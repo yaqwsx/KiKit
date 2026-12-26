@@ -20,3 +20,7 @@ def test_baseValue_deepcopy():
     b = deepcopy(a)
 
     assert a.__dict__ == b.__dict__
+
+
+def test_baseAngle_repr():
+    assert repr(readAngle("45deg")) == "<BaseAngle: 45, 45deg >"
