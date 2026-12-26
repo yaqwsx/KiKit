@@ -142,8 +142,7 @@ def _readExclusionsFromProjectFile(boardFilename: str) -> List[CliDrcExclusion]:
         with open(projectFilename, encoding="utf-8") as f:
             project = json.load(f)
     except FileNotFoundError:
-        raise FileNotFoundError(
-            f"Board '{boardFilename}' has no project, cannot read DRC exclusions")
+        return [] # Exclusions are stored only in the project
     try:
         exclusions = project["board"]["design_settings"]["drc_exclusions"]
     except KeyError:

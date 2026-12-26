@@ -73,15 +73,6 @@ EOF
 }
 
 @test "DRC reports problems without a traceback" {
-    cp $RES/conn.kicad_pcb noproject.kicad_pcb
-    rm -f noproject.kicad_pro
-
-    run kikit drc run noproject.kicad_pcb
-    echo "Report of a board without a project\n: $output"
-    [ "$status" -eq 1 ]
-    [[ "$output" == *"An error occurred: Board 'noproject.kicad_pcb' has no project"* ]]
-    [[ "$output" != *"Traceback"* ]]
-
     run kikit drc run missing.kicad_pcb
     echo "Report of a missing board\n: $output"
     [ "$status" -eq 1 ]
