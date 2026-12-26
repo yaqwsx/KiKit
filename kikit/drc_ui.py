@@ -44,7 +44,6 @@ def run(boardfile, usemm, ignoreexcluded, strict, level):
     prints DRC report on the standard output.
     """
     from kikit.drc import runImpl
-    from kikit.kicad_cli import KicadCliNotFound
     import sys
     import pcbnew
     from kikit.common import fakeKiCADGui
@@ -52,18 +51,16 @@ def run(boardfile, usemm, ignoreexcluded, strict, level):
 
     try:
         board = pcbnew.LoadBoard(boardfile)
+        if board is None:
+            raise RuntimeError(f"Cannot load board '{boardfile}'")
         failed = runImpl(board, usemm, ignoreexcluded, strict, level, lambda x: print(x))
         if not failed:
             print("No DRC errors found.")
         else:
             print("Found some DRC violations. See the report above.")
         sys.exit(failed)
-    except KicadCliNotFound as e:
-        sys.stderr.write(f"An error occurred: {e}\n")
-        sys.exit(1)
     except Exception as e:
-        raise e
-        sys.stderr.write("An error occurred: " + str(e) + "\n")
+        sys.stderr.write(f"An error occurred: {e}\n")
         sys.exit(1)
 
 drc.add_command(run)
