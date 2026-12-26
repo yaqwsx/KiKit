@@ -15,7 +15,9 @@ mistake crashes pcbnew, often much later in an unrelated place. Therefore:
 - Never load a project as active, KiCAD would unload the one of the opened board.
   Unload all projects that were loaded by the plugin (pcbnew.LoadBoard loads them
   too), but detach them from the opened board first.
-- Touch the opened board only from the main thread.
+- Use pcbnew only from the main thread.
+- Run lengthy operations in a separate process, see kikit.panelize_process. Its
+  crash doesn't affect pcbnew and it cannot change the state of pcbnew.
 """
 
 import wx
