@@ -225,6 +225,15 @@ def getOriginCoord(origin, bBox):
     if origin == Origin.BottomRight:
         return VECTOR2I(bBox.GetX() + bBox.GetWidth(), bBox.GetY() + bBox.GetHeight())
 
+def duplicateItem(item: pcbnew.BOARD_ITEM) -> pcbnew.BOARD_ITEM:
+    """
+    Make a copy of the item that isn't a part of any board.
+    """
+    try:
+        return item.Duplicate()
+    except TypeError: # Footprint has overridden the method, cannot be called directly
+        return pcbnew.Cast_to_BOARD_ITEM(item).Duplicate().Cast()
+
 def appendItem(board: pcbnew.BOARD, item: pcbnew.BOARD_ITEM,
                yieldMapping: Optional[Callable[[str, str], None]]=None) -> None:
     """
@@ -235,10 +244,7 @@ def appendItem(board: pcbnew.BOARD, item: pcbnew.BOARD_ITEM,
     yieldMapping callback. This callback is invoked with an old ID and the new
     ID. Mapping is applicable only in v6.
     """
-    try:
-        newItem = item.Duplicate()
-    except TypeError: # Footprint has overridden the method, cannot be called directly
-        newItem = pcbnew.Cast_to_BOARD_ITEM(item).Duplicate().Cast()
+    newItem = duplicateItem(item)
     board.Add(newItem)
     if not yieldMapping:
         return
@@ -259,6 +265,17 @@ def collectNetNames(board):
 def remapNets(collection, mapping):
     for item in collection:
         item.SetNetCode(mapping[item.GetNetname()].GetNetCode())
+
+def remapBoardNets(board, mapping):
+    """
+    Assign all connected items of the board to new nets. The mapping goes from
+    the original net name to a net of the board.
+    """
+    remapNets(board.GetPads(), mapping)
+    remapNets(board.GetTracks(), mapping)
+    remapNets(board.Zones(), mapping)
+    remapNets((d for d in board.GetDrawings()
+               if hasattr(d, "GetNetname") and d.GetNetname() in mapping), mapping)
 
 ToPolygonGeometry = Union[Polygon, BOX2I, Substrate]
 def toPolygon(entity: Union[List[ToPolygonGeometry], ToPolygonGeometry]) -> Polygon:
@@ -367,11 +384,7 @@ def renameNets(board, renamer):
         board.Add(newNet)
         newNames.add(newName)
 
-    remapNets(board.GetPads(), newNetMapping)
-    remapNets(board.GetTracks(), newNetMapping)
-    remapNets(board.Zones(), newNetMapping)
-    remapNets((d for d in board.GetDrawings()
-               if hasattr(d, "GetNetname") and d.GetNetname() in newNetMapping), newNetMapping)
+    remapBoardNets(board, newNetMapping)
 
     for name in originalNetNames:
         if name != "" and name not in newNames:
