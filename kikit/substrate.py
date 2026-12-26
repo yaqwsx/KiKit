@@ -3,6 +3,7 @@ from shapely.geometry import (Polygon, MultiPolygon, LineString,
     MultiLineString, LinearRing, Point)
 from shapely.geometry.collection import GeometryCollection
 from shapely.ops import orient, unary_union, split, nearest_points, substring
+from shapely.strtree import STRtree
 import shapely
 import json
 import math
@@ -21,6 +22,7 @@ from kikit.defs import STROKE_T, Layer
 TABFAIL_VISUAL = False
 GEOMETRY_EPSILON = fromMm(0.00001)
 ARC_CHORD_ERROR = fromMm(0.0001)  # Bound chord sagitta during polygon operations to 0.1 um.
+OUTLINE_GAP_TOLERANCE = fromMm(0.01)  # KiCad's DRC accepts the same gap in the board outline.
 
 class PositionError(RuntimeError):
     def __init__(self, message, point):
@@ -96,16 +98,23 @@ def findRing(startIdx, geometryList, coincidencePoints, unused):
     """
     unused[startIdx] = False
     ring = [startIdx]
-    if roundPoint(getStartPoint(geometryList[startIdx])) == roundPoint(getEndPoint(geometryList[startIdx])):
+    # Connected endpoints share a single instance of CoincidenceList, even when
+    # there is a tiny gap between them. Therefore, compare identity.
+    def startItems(idx):
+        return coincidencePoints[roundPoint(getStartPoint(geometryList[idx]))]
+    def endItems(idx):
+        return coincidencePoints[roundPoint(getEndPoint(geometryList[idx]))]
+
+    if startItems(startIdx) is endItems(startIdx):
         return ring
-    currentPoint = roundPoint(getEndPoint(geometryList[startIdx]))
+    currentItems = endItems(startIdx)
     while True:
-        nextIdx = coincidencePoints[currentPoint].getNeighbor(ring[-1])
+        nextIdx = currentItems.getNeighbor(ring[-1])
         assert(unused[nextIdx] or nextIdx == startIdx)
-        if currentPoint == roundPoint(getStartPoint(geometryList[nextIdx])):
-            currentPoint = roundPoint(getEndPoint(geometryList[nextIdx]))
+        if currentItems is startItems(nextIdx):
+            currentItems = endItems(nextIdx)
         else:
-            currentPoint = roundPoint(getStartPoint(geometryList[nextIdx]))
+            currentItems = startItems(nextIdx)
         unused[nextIdx] = False
         if nextIdx == startIdx:
             return ring
@@ -123,10 +132,36 @@ def isValidPcbShape(g):
     return g.GetShape() != pcbnew.S_SEGMENT or \
         roundPoint(getStartPoint(g)) != roundPoint(getEndPoint(g))
 
+def connectLooseEnds(geometryList, coincidencePoints):
+    """
+    Connect endpoints that don't coincide with any other endpoint to the closest
+    other such endpoint within OUTLINE_GAP_TOLERANCE.
+    """
+    loose = [(point, items) for point, items in coincidencePoints.items() if len(items) == 1]
+    if not loose:
+        return
+    points = [Point(p) for p, _ in loose]
+    pairs = []
+    for i, j in STRtree(points).query(points, predicate="dwithin",
+                                      distance=OUTLINE_GAP_TOLERANCE).T:
+        idxA, idxB = loose[i][1][0], loose[j][1][0]
+        # A short stray segment is not a closed shape
+        if i < j and (idxA != idxB or geometryList[idxA].GetShape() != STROKE_T.S_SEGMENT):
+            pairs.append((points[i].distance(points[j]), i, j))
+    connected = set()
+    for _, i, j in sorted(pairs):
+        if i in connected or j in connected:
+            continue
+        connected.update((i, j))
+        items = CoincidenceList(loose[i][1] + loose[j][1])
+        coincidencePoints[loose[i][0]] = items
+        coincidencePoints[loose[j][0]] = items
+
 def extractRings(geometryList):
     """
     Walks a list of PCB_SHAPE entities and produces a list of continuous rings
-    returned as list of list of indices from the geometryList.
+    returned as list of list of indices from the geometryList. Gaps up to
+    OUTLINE_GAP_TOLERANCE are ignored.
     """
     coincidencePoints = {}
     invalidGeometry = []
@@ -138,6 +173,7 @@ def extractRings(geometryList):
         coincidencePoints.setdefault(start, CoincidenceList()).append(i)
         end = roundPoint(getEndPoint(geom))
         coincidencePoints.setdefault(end, CoincidenceList()).append(i)
+    connectLooseEnds(geometryList, coincidencePoints)
     for point, items in coincidencePoints.items():
         l = len(items)
         if l == 1:
@@ -167,7 +203,12 @@ def commonEndPoint(a, b):
     bStart, bEnd = getStartPoint(b), getEndPoint(b)
     if roundPoint(aStart) == roundPoint(bStart) or roundPoint(aStart) == roundPoint(bEnd):
         return aStart
-    return aEnd
+    if roundPoint(aEnd) == roundPoint(bStart) or roundPoint(aEnd) == roundPoint(bEnd):
+        return aEnd
+    # There is a tiny gap between the entities
+    def distance(point):
+        return min(math.dist(point, bStart), math.dist(point, bEnd))
+    return aStart if distance(aStart) < distance(aEnd) else aEnd
 
 def approximateArc(arc, endWith):
     """

@@ -403,6 +403,90 @@ def test_substrateUnionPrecisionAndContact(bounds, floating):
     assert shapely.get_precision(first.substrates) == shapely.get_precision(expected)
 
 
+def outlineSegment(start, end):
+    segment = pcbnew.PCB_SHAPE()
+    segment.SetShape(pcbnew.SHAPE_T_SEGMENT)
+    segment.SetStart(pcbnew.VECTOR2I(*start))
+    segment.SetEnd(pcbnew.VECTOR2I(*end))
+    return segment
+
+
+def outlineArc(start, mid, end):
+    arc = pcbnew.PCB_SHAPE()
+    arc.SetShape(pcbnew.SHAPE_T_ARC)
+    arc.SetArcGeometry(pcbnew.VECTOR2I(*start), pcbnew.VECTOR2I(*mid), pcbnew.VECTOR2I(*end))
+    return arc
+
+
+def squareWithGap(gap, reverse=False):
+    size = fromMm(10)
+    # The offset puts the ends into different cells of the 100 nm grid
+    corner = (49, 0)
+    last = [(0, size), (corner[0], gap)]
+    if reverse:
+        last.reverse()
+    return [
+        outlineSegment(corner, (size, 0)),
+        outlineSegment((size, 0), (size, size)),
+        outlineSegment((size, size), (0, size)),
+        outlineSegment(*last)]
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("gap", [0, 43, 60, 1000, 9000])
+def test_outlineSmallGap(gap, reverse):
+    size = fromMm(10)
+    shapes = squareWithGap(gap, reverse)
+
+    assert [sorted(r) for r in extractRings(shapes)] == [[0, 1, 2, 3]]
+    substrate = Substrate(shapes).substrates
+    assert substrate.is_valid
+    assert substrate.area == pytest.approx(size ** 2, abs=(gap + 200) * size)
+
+
+@pytest.mark.parametrize("gap", [11000, 50000])
+def test_outlineLargeGap(gap):
+    with pytest.raises(PositionError, match="Discontinuous outline"):
+        extractRings(squareWithGap(gap))
+
+
+def test_outlineGapAtArc():
+    # Rounded corner whose both ends miss the sides by tens of nanometers
+    size, r = fromMm(10), fromMm(1)
+    mid = round(r * (1 - math.sqrt(0.5)))
+    shapes = [
+        outlineSegment((r, 0), (size, 0)),
+        outlineSegment((size, 0), (size, size)),
+        outlineSegment((size, size), (0, size)),
+        outlineSegment((0, size), (0, r)),
+        outlineArc((-43, r + 60), (mid, mid), (r + 60, -43))]
+
+    assert [sorted(r) for r in extractRings(shapes)] == [[0, 1, 2, 3, 4]]
+    substrate = Substrate(shapes).substrates
+    assert substrate.is_valid
+    assert substrate.area == pytest.approx(size ** 2 - (1 - math.pi / 4) * r ** 2, rel=1e-4)
+
+
+def test_outlineGapClosestEnd():
+    # Two gaps next to each other; each end has to connect to the closest one
+    size, d = fromMm(10), 4000
+    left = [(0, 0), (-size, 0), (-size, size), (0, size - 1000)]
+    right = [(d, 0), (size, 0), (size, size), (d, size - 1000)]
+    shapes = []
+    for points in (left, right):
+        shapes += [outlineSegment(a, b) for a, b in zip(points, points[1:])]
+        shapes.append(outlineSegment((points[0][0], 1000), points[-1]))
+
+    rings = extractRings(shapes)
+
+    assert sorted(sorted(r) for r in rings) == [[0, 1, 2, 3], [4, 5, 6, 7]]
+
+
+def test_outlineStrayShortSegment():
+    with pytest.raises(PositionError, match="Discontinuous outline"):
+        extractRings([outlineSegment((0, 0), (5000, 0))])
+
+
 @pytest.mark.parametrize("length, count", [(0, 4), (30, 4), (195, 5), (900, 5), (2000, 5)])
 def test_extractRingsShortSegment(length, count):
     # One side of the square is split, so it starts with a segment of given length
