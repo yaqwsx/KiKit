@@ -113,7 +113,7 @@ def runBoardExample(name, args, draw=drawBoard):
     created by the function draw.
 
     Generating images runs in parallel, so do not forget to invoke
-    runBoardExampleJoin() at the end of your script.
+    runExampleJoin() at the end of your script.
     """
     realArgs = ["python3", "-m", "kikit.ui"] + list(chain(*args))
 
@@ -151,28 +151,6 @@ def runBoardExample(name, args, draw=drawBoard):
     t.start()
     global runExampleThreads
     runExampleThreads.append(t)
-
-def runScriptingExample(name, args):
-    """
-    Run a Python panelization script that takes the name of the output as a last
-    argument and create a drawing of it.
-    """
-
-    realArgs = ["python3"] + list(chain(*args))
-    print("```")
-    for i, c in enumerate(args):
-        if i != 0:
-            print("    ", end="")
-        end = "\n" if i + 1 == len(args) else " \\\n"
-        print(" ".join(quote(c)), end=end)
-    print("```\n")
-    print("![{0}](../resources/{0}.png)".format(name))
-
-    t = threading.Thread(target=lambda: panelizeAndDraw(name, realArgs))
-    t.start()
-    global runExampleThreads
-    runExampleThreads.append(t)
-
 
 def runExampleJoin():
     for t in runExampleThreads:
