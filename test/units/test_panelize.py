@@ -369,3 +369,64 @@ def test_saveWithoutRefillMatchesRefillPath(tmp_path):
                           project["board"]["design_settings"]))
         assert not any(s.GetLayer() == pcbnew.Edge_Cuts for s in panel.board.GetDrawings())
     assert snapshots[0] == snapshots[1]
+
+
+def railedPanel(tmp_path):
+    panel = Panel(str(tmp_path / "panel.kicad_pcb"))
+    panel.appendBoard(Path(__file__).parents[1] / "resources/conn.kicad_pcb",
+                      pcbnew.VECTOR2I(fromMm(100), fromMm(100)))
+    return panel
+
+
+@pytest.mark.parametrize("space", [None, 0, fromMm(3)])
+def test_railsTbExtendToMinWidth(tmp_path, space):
+    panel = railedPanel(tmp_path)
+    minx, _, maxx, _ = panel.boardsBBox()
+
+    panel.makeRailsTb(fromMm(5), vspace=space,
+                      minWidth=fromMm(120), minHeight=fromMm(110))
+
+    newMinx, newMiny, newMaxx, newMaxy = panel.panelBBox()
+    assert newMaxx - newMinx == pytest.approx(fromMm(120), abs=2)
+    assert newMaxy - newMiny == pytest.approx(fromMm(110), abs=2)
+    assert minx - newMinx == pytest.approx(newMaxx - maxx, abs=2)
+    assert not panel.hasErrors()
+
+
+@pytest.mark.parametrize("space", [None, 0, fromMm(3)])
+def test_railsLrExtendToMinHeight(tmp_path, space):
+    panel = railedPanel(tmp_path)
+    _, miny, _, maxy = panel.boardsBBox()
+
+    panel.makeRailsLr(fromMm(5), hspace=space,
+                      minHeight=fromMm(110), minWidth=fromMm(120))
+
+    newMinx, newMiny, newMaxx, newMaxy = panel.panelBBox()
+    assert newMaxx - newMinx == pytest.approx(fromMm(120), abs=2)
+    assert newMaxy - newMiny == pytest.approx(fromMm(110), abs=2)
+    assert miny - newMiny == pytest.approx(newMaxy - maxy, abs=2)
+    assert not panel.hasErrors()
+
+
+def test_railsReportExceededSize(tmp_path):
+    panel = railedPanel(tmp_path)
+    panel.makeRailsTb(fromMm(5), maxWidth=fromMm(10))
+    assert panel.hasErrors()
+
+    panel = railedPanel(tmp_path)
+    panel.makeRailsLr(fromMm(5), maxHeight=fromMm(10))
+    assert panel.hasErrors()
+
+
+def test_railsAcceptPositionalSpace(tmp_path):
+    panel = railedPanel(tmp_path)
+    _, miny, _, maxy = panel.boardsBBox()
+    panel.makeRailsTb(fromMm(5), 0, None, fromMm(3))
+    assert panel.panelBBox()[3] - panel.panelBBox()[1] == pytest.approx(
+        maxy - miny + fromMm(16), abs=2)
+
+    panel = railedPanel(tmp_path)
+    minx, _, maxx, _ = panel.boardsBBox()
+    panel.makeRailsLr(fromMm(5), 0, None, fromMm(3))
+    assert panel.panelBBox()[2] - panel.panelBBox()[0] == pytest.approx(
+        maxx - minx + fromMm(16), abs=2)

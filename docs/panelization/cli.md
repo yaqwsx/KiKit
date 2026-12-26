@@ -399,10 +399,17 @@ left/right rails.
 - `mintotalheight`, `mintotalwidth` – if needed, add extra material to the rail
   or frame to meet the minimal requested size. Useful for services that require
   minimal panel size.
+- `maxtotalheight`, `maxtotalwidth` – maximal size of the panel. If the panel
+  exceeds it, KiKit reports an error.
 
 #### Railstb/Railslr
 
 Add rail (either on top and bottom or on left and right) to the panel.
+
+If the panel is smaller than the minimal requested size, the rails get wider to
+meet the size in the direction across the rails (`mintotalheight` for `railstb`,
+`mintotalwidth` for `railslr`). In the direction along the rails, the rails are
+symmetrically extended beyond the boards.
 
 #### Frame
 

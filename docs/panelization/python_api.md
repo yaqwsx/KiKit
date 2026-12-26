@@ -621,18 +621,36 @@ to
 
 #### `makeRailsLr`
 ```
-makeRailsLr(self, thickness, minWidth=0, maxWidth=None)
+makeRailsLr(self, thickness, minWidth=0, maxWidth=None, hspace=None, minHeight=0, 
+            maxHeight=None)
 ```
 Adds a rail to left and right. You can specify minimal width the panel
-has to feature.
+has to feature. You can also specify maximal width of the panel. If the
+width would be exceeded, error is set.
+
+If the panel is shorter than minHeight, the rails are symmetrically
+extended beyond the boards. If it is taller than maxHeight, error is
+set.
+
+If hspace is specified, the rails are placed at exact hspace distance
+from the board bounding box (using boardsBBox). If hspace is None, the
+rails are placed flush against the panel bounding box (legacy behavior).
 
 #### `makeRailsTb`
 ```
-makeRailsTb(self, thickness, minHeight=0, maxHeight=None)
+makeRailsTb(self, thickness, minHeight=0, maxHeight=None, vspace=None, minWidth=0, 
+            maxWidth=None)
 ```
 Adds a rail to top and bottom. You can specify minimal height the panel
 has to feature. You can also specify maximal height of the panel. If the
-height would be exceeded, TooLargeError is raised.
+height would be exceeded, error is set.
+
+If the panel is narrower than minWidth, the rails are symmetrically
+extended beyond the boards. If it is wider than maxWidth, error is set.
+
+If vspace is specified, the rails are placed at exact vspace distance
+from the board bounding box (using boardsBBox). If vspace is None, the
+rails are placed flush against the panel bounding box (legacy behavior).
 
 #### `makeTightFrame`
 ```
