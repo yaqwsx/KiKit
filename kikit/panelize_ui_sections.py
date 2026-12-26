@@ -709,6 +709,65 @@ COPPERFILL_SECTION = {
 def ppCopper(section):
     section = validateSection("copperfill", COPPERFILL_SECTION, section)
 
+class SDimensionLayer(SLayer):
+    """
+    Layer for dimensions; only layers that are not used for manufacturing
+    """
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.vals = [l.name.replace("_", ".") for l in Layer.allUser()]
+
+    def validate(self, s):
+        layer = super().validate(s)
+        if layer not in Layer.allUser():
+            raise PresetError(f"Dimensions cannot be drawn on layer '{s}', use one of {', '.join(self.vals)}")
+        return layer
+
+DIMENSIONS_SECTION = {
+    "type": SChoice(
+        ["none", "auto"],
+        always(),
+        "Draw dimensions around the panel"),
+    "panel": SBool(
+        typeIn(["auto"]),
+        "Dimension the size of the panel"),
+    "frame": SBool(
+        typeIn(["auto"]),
+        "Dimension the width of rails and their distance from boards"),
+    "boards": SBool(
+        typeIn(["auto"]),
+        "Dimension the size of boards"),
+    "gaps": SBool(
+        typeIn(["auto"]),
+        "Dimension the space between boards"),
+    "tooling": SBool(
+        typeIn(["auto"]),
+        "Dimension the position and size of tooling holes"),
+    "fiducials": SBool(
+        typeIn(["auto"]),
+        "Dimension the position and size of fiducials"),
+    "vcuts": SBool(
+        typeIn(["auto"]),
+        "Dimension the position of V-cuts"),
+    "reference": SChoice(
+        ["nearest", "tl", "tr", "bl", "br"],
+        typeIn(["auto"]),
+        "Measure positions from the nearest panel edge (V-cuts as a chain) or from a panel corner"),
+    "layer": SDimensionLayer(
+        typeIn(["auto"]),
+        "Layer to draw the dimensions on"),
+    "units": SChoice(
+        ["mm", "inch", "mils"],
+        typeIn(["auto"]),
+        "Units of the dimensions"),
+    "textsize": SLength(
+        typeIn(["auto"]),
+        "Size of the text; it also determines spacing of the dimensions")
+}
+
+def ppDimensions(section):
+    section = validateSection("dimensions", DIMENSIONS_SECTION, section)
+
 POST_SECTION = {
     "type": SChoice(
         ["auto"],
@@ -741,7 +800,7 @@ POST_SECTION = {
         "Place auxiliary origin"),
     "dimensions": SBool(
         always(),
-        "Add dimensions markings to the finished panel"
+        "DEPRECATED, use section dimensions instead. Add dimensions of the panel size"
     ),
     "edgewidth": SLength(
         always(),
@@ -823,6 +882,7 @@ availableSections = {
     "Text3": TEXT_SECTION,
     "Text4": TEXT_SECTION,
     "Copperfill": COPPERFILL_SECTION,
+    "Dimensions": DIMENSIONS_SECTION,
     "Page": PAGE_SECTION,
     "Post": POST_SECTION,
     "Debug": DEBUG_SECTION,

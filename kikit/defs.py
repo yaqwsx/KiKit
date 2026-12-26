@@ -89,6 +89,18 @@ class Layer(IntEnum):
         )
 
     @staticmethod
+    def allUser() -> List["Layer"]:
+        """
+        Layers for user drawings and comments
+        """
+        return [
+            Layer.Dwgs_User,
+            Layer.Cmts_User,
+            Layer.Eco1_User,
+            Layer.Eco2_User,
+        ] + [Layer(n) for n in range(Layer.User_1, Layer.User_9 + 2, 2)]
+
+    @staticmethod
     def allTech() -> List["Layer"]:
         return [
             Layer.Dwgs_User,

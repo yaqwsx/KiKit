@@ -15,6 +15,7 @@ import enum
 import json
 import csv
 import io
+import sys
 
 # This package exists as it is not needed for showing help and running other
 # commands, however, it has heavy dependencies (pcbnew) that take a second
@@ -97,6 +98,7 @@ def postProcessPreset(preset):
         "text3": ppText,
         "text4": ppText,
         "copperfill": ppCopper,
+        "dimensions": ppDimensions,
         "post": ppPost,
         "page": ppPage,
         "debug": ppDebug
@@ -153,7 +155,7 @@ def validateSections(preset):
     """
     VALID_SECTIONS = ["layout", "source", "tabs", "cuts", "framing", "tooling",
         "fiducials", "text", "text2", "text3", "text4", "page", "copperfill",
-        "post", "debug"]
+        "dimensions", "post", "debug"]
     extraSections = set(preset.keys()).difference(VALID_SECTIONS)
     if len(extraSections) != 0:
         raise PresetError(f"Extra sections {', '.join(extraSections)} in preset")
@@ -672,9 +674,10 @@ def buildCopperfill(preset, panel):
     except KeyError as e:
         raise PresetError(f"Missing parameter '{e}' in section 'postprocessing'")
 
-def buildPostprocessing(preset, panel):
+def buildPostprocessing(preset, panel, dimensions=True):
     """
-    Perform postprocessing operations
+    Perform postprocessing operations. Set dimensions to False to ignore the
+    deprecated option for drawing dimensions.
     """
     try:
         type = preset["type"]
@@ -693,10 +696,48 @@ def buildPostprocessing(preset, panel):
             origin = resolveAnchor(preset["origin"])(bBox)
             panel.setAuxiliaryOrigin(origin)
             panel.setGridOrigin(origin)
-        if preset["dimensions"]:
+        if preset["dimensions"] and dimensions:
             panel.addPanelDimensions(Layer.Dwgs_User, fromMm(5))
     except KeyError as e:
         raise PresetError(f"Missing parameter '{e}' in section 'postprocessing'")
+
+def buildDimensions(preset, panel):
+    """
+    Draw dimensions according to the preset
+    """
+    from kikit.panel_features.dimensions import PanelDimensions
+    dimPreset = preset["dimensions"]
+    try:
+        type = dimPreset["type"]
+        if type == "none":
+            return
+        if type != "auto":
+            raise PresetError(f"Unknown type '{type}' of dimensions specification.")
+        dimensions = PanelDimensions(
+            # The deprecated option post.dimensions requests the panel size
+            panel=dimPreset["panel"] or preset["post"]["dimensions"],
+            frame=dimPreset["frame"],
+            boards=dimPreset["boards"],
+            gaps=dimPreset["gaps"],
+            tooling=dimPreset["tooling"],
+            fiducials=dimPreset["fiducials"],
+            vcuts=dimPreset["vcuts"],
+            reference=dimPreset["reference"],
+            layer=dimPreset["layer"],
+            units=dimPreset["units"],
+            textSize=dimPreset["textsize"])
+    except KeyError as e:
+        raise PresetError(f"Missing parameter '{e}' in section 'dimensions'")
+    panel.apply(dimensions)
+
+    width, height = panel.getPageDimensions()
+    for item in dimensions.items:
+        bBox = item.GetBoundingBox()
+        if bBox.GetLeft() < 0 or bBox.GetTop() < 0 or bBox.GetRight() > width or bBox.GetBottom() > height:
+            if sys.stderr is not None: # There is no stderr in GUI on Windows
+                sys.stderr.write("WARNING: Dimensions do not fit the page. " +
+                    "Consider changing size of the page or the panel position in section 'page'.\n")
+            break
 
 def runUserScript(preset, panel):
     """

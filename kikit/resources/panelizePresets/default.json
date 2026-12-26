@@ -180,6 +180,20 @@
         "orientation": "45deg",
         "threshold": "15%"
     },
+    "dimensions": {
+        "type": "none",
+        "panel": true,
+        "frame": true,
+        "boards": true,
+        "gaps": true,
+        "tooling": true,
+        "fiducials": true,
+        "vcuts": true,
+        "reference": "nearest",
+        "layer": "Dwgs.User",
+        "units": "mm",
+        "textsize": "1.5mm"
+    },
     "post": {
         "type": "auto",
         "copperfill": false,

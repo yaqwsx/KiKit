@@ -594,6 +594,70 @@ Use hexagon pattern for the fill.
 - `threshold` – a percentage value that will discard fragments smaller than
   given threshold
 
+### Dimensions
+
+Draw dimensions of the panel and its features. The dimensions are placed around
+the panel, only their extension lines can reach inside it. They are native KiCAD
+dimensions, so you can edit them further. See the
+[examples](examples.md#dimensions).
+
+Repeated sizes are drawn only once with a count, e.g., `5× 26` stands for 5
+columns of boards that are 26 mm wide. Positions of tooling holes and fiducials
+are always drawn without a count; features on the same position share a single
+dimension. Sizes of tooling holes and fiducials are listed in the notes below the
+panel.
+
+**Types**: none (default), auto
+
+**Common options**:
+
+All dimensions are enabled by default. You can turn the individual ones off:
+
+- `panel` - `true` or `false`. Size of the panel.
+- `frame` - `true` or `false`. Width of the frame or rails and their distance
+  from the boards, both measured at the narrowest place of the rail.
+- `boards` - `true` or `false`. Size of the boards. If the board is not a
+  rectangle or it is rotated, its bounding box is used.
+- `gaps` - `true` or `false`. Space between neighboring boards.
+- `tooling` - `true` or `false`. Position and diameter of the tooling holes.
+- `fiducials` - `true` or `false`. Position, diameter and mask opening of the
+  fiducials.
+- `vcuts` - `true` or `false`. Position of V-cuts.
+
+Other options:
+
+- `reference` - the point from which the positions of tooling holes, fiducials
+  and V-cuts are measured. `nearest` (default) uses the nearest edge of the
+  panel; V-cuts are dimensioned as a chain (distances between neighboring cuts,
+  repeated ones are drawn once with a count). When you need all positions to
+  share a single origin, use one of the panel corners: `tl`, `tr`, `bl`, `br`.
+  The corners are corners of the panel bounding box. The option is independent of
+  the option `origin` in the section `post`.
+- `layer` - layer for the dimensions. Default `Dwgs.User`. Only `Dwgs.User`,
+  `Cmts.User`, `Eco1.User`, `Eco2.User` and `User.1` to `User.9` are allowed.
+  Note that `Cmts.User` is usually used for V-cuts and it is a part of the
+  gerbers exported by KiKit (except for OSH Park), so the dimensions would be
+  sent to the manufacturer.
+- `units` - `mm` (default), `inch` or `mils`. The values are rounded to 0.01 mm,
+  0.001 inch or 0.1 mil.
+- `textsize` - size of the text, at least 0.1 mm. Default `1.5mm`. It also
+  determines spacing between the dimensions.
+
+The dimensions do not affect the position of the panel on the page. If they do
+not fit the page, KiKit prints a warning to the console (it is not shown in the
+GUI). In such a case, move the panel or use a bigger page, e.g.,
+`--page 'A4; posy: 50mm'`, see section [Page](#page).
+
+The dimensions are drawn before the user script (see section [Post](#post)) and
+the `finish` callback of plugins. Therefore, you can modify the dimensions there,
+but the features you add there are not dimensioned.
+
+Custom tooling and fiducial plugins are supported as long as the added
+footprints use the standard KiKit references (`KiKit_TO_*` and `KiKit_FID_T_*`).
+If the panel has such footprints outside the boards, the ones placed over the
+boards are ignored, as they usually come from a source board that is already a
+panel.
+
 ### Post
 
 Finishing touches to the panel.
@@ -627,7 +691,9 @@ Finishing touches to the panel.
 - `origin` - specify if the auxilary origin an grid origin should be placed. Can
   be one of `tl`, `tr`, `bl`, `br` (corners), `mt`, `mb`, `ml`, `mr` (middle of
   sides), `c` (center). Empty string does not changes the origin.
-- `dimensions` - `true` or `false`. Draw dimensions with the panel size.
+- `dimensions` - deprecated, use the section [Dimensions](#dimensions) instead.
+  `true` or `false`. Draw dimensions with the panel size. If the section
+  Dimensions is enabled, this option only forces its option `panel` to `true`.
 - `edgewidth` ­– width of the line for panel edges (that is the lines in the
   `Edge.Cuts` layer).
 

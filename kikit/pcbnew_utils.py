@@ -14,6 +14,7 @@ EDA_UNITS_MM = _attr('EDA_UNITS_MM', 'EDA_UNITS_MILLIMETRES')
 EDA_UNITS_INCH = _attr('EDA_UNITS_INCH', 'EDA_UNITS_INCHES')
 DXF_UNITS_MM = _attr('DXF_UNITS_MM', 'DXF_UNITS_MILLIMETERS')
 DIM_UNITS_MODE_MM = _attr('DIM_UNITS_MODE_MM', 'DIM_UNITS_MODE_MILLIMETRES')
+DIM_UNITS_MODE_INCH = _attr('DIM_UNITS_MODE_INCH', 'DIM_UNITS_MODE_INCHES')
 
 def duplicateZone(zone):
     """
@@ -27,6 +28,18 @@ def duplicateZone(zone):
     except TypeError:
         return zone.Duplicate()
     return duplicate.Cast()
+
+def getTextBox(text):
+    """
+    Return the bounding box of a text item (before rotation).
+
+    KiCad 9.0.4 added a mandatory argument with render settings. It is used only
+    as a source of the default font and it can be null.
+    """
+    try:
+        return text.GetTextBox()
+    except TypeError:
+        return text.GetTextBox(None)
 
 def resolveItem(board, kiid):
     # KiCad 10 renamed GetItem to ResolveItem and added a mandatory bool arg
