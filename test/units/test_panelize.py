@@ -10,6 +10,7 @@ from kikit.panelize import (
     OddEvenColumnPosition, OddEvenRowsColumnsPosition, prolongCut,
     netClassesDefaultFirst, renameRefs, cropZoneByPolygon, splitZoneByOutlines
 )
+from kikit.panelize_ui_impl import buildFraming, buildTabs, dummyFramingSubstrate, obtainPreset
 from kikit.substrate import Substrate, linestringToKicad
 from shapely.affinity import scale, translate
 from shapely.geometry import LineString, Point, Polygon, box
@@ -862,6 +863,37 @@ def test_buildFullTabsExtendsPocketsIntoBackbone(tmp_path):
     expected = unary_union([*boards, box(20, 0, 26, 20)]).difference(box(25, 5, 26, 15))
     expected = scale(expected, fromMm(1), fromMm(1), origin=(0, 0))
     actual = panel.boardSubstrate.substrates
+    assert actual.symmetric_difference(expected).area < fromMm(0.1) ** 2
+
+
+@pytest.mark.parametrize("space", [0, 0.4, 3])
+@pytest.mark.parametrize("framing", ["frame", "railstb", "railslr"])
+def test_buildFullTabsExtendsPocketsIntoFraming(tmp_path, framing, space):
+    pockets = [box(0, 5, 3, 15), box(5, 17, 15, 20)] # Left and bottom side
+    board = box(0, 0, 20, 20).difference(unary_union(pockets))
+    panel = Panel(str(tmp_path / "panel.kicad_pcb"))
+    s = Substrate([])
+    s.union(scale(board, fromMm(1), fromMm(1), origin=(0, 0)))
+    panel.substrates.append(s)
+    panel.appendSubstrate(s.substrates)
+    preset = obtainPreset([], framing={"type": framing, "space": f"{space}mm",
+        "width": "5mm"}, tabs={"type": "full", "cutout": "1mm"})
+    panel.buildPartitionLineFromBB(dummyFramingSubstrate(panel.substrates, preset))
+    buildTabs(preset, panel, panel.substrates, [])
+    buildFraming(preset, panel)
+
+    horizontal, vertical = framing != "railstb", framing != "railslr"
+    w = 5 + space
+    expected = box(-w * horizontal, -w * vertical, 20 + w * horizontal, 20 + w * vertical)
+    cutouts = list(pockets)
+    if horizontal:
+        cutouts.append(box(-1, 5, 0, 15))
+    if vertical:
+        cutouts.append(box(5, 20, 15, 21))
+    expected = expected.difference(unary_union(cutouts))
+    expected = scale(expected, fromMm(1), fromMm(1), origin=(0, 0))
+    actual = panel.boardSubstrate.substrates
+    assert actual.is_valid
     assert actual.symmetric_difference(expected).area < fromMm(0.1) ** 2
 
 

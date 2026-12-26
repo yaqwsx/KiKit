@@ -774,6 +774,7 @@ class Panel:
         self.pageSize: Union[None, str, Tuple[int, int]] = None
         self.forwardTabs: List[Polygon] = []
         self.backbonePieces: Optional[List[Polygon]] = None
+        self.fullTabCutouts = Polygon() # Pocket cutouts to be made also in the framing
         self.debugReverseTabs: List[Polygon] = []
         self.debugRawFrame: List[Union[Polygon, MultiPolygon]] = []
 
@@ -1753,6 +1754,13 @@ class Panel:
 
         return self.substrates[substrateCount:]
 
+    def _appendFraming(self, polygon: Polygon) -> None:
+        """
+        Append a piece of framing. When there isn't enough space between the
+        framing and the boards, cutouts of the full tabs reach into it.
+        """
+        self.appendSubstrate(polygon.difference(self.fullTabCutouts))
+
     def makeFrame(self, widthH: KiLength, widthV: KiLength, hspace: KiLength,
                   vspace: KiLength, minWidth: KiLength = 0, minHeight: KiLength = 0,
                   maxWidth: Optional[KiLength] = None, maxHeight: Optional[KiLength] = None) \
@@ -1805,7 +1813,7 @@ class Panel:
         outerRing = rectToRing(frameOuterRect)
         innerRing = rectToRing(frameInnerRect)
         polygon = Polygon(outerRing, [innerRing])
-        self.appendSubstrate(polygon)
+        self._appendFraming(polygon)
 
         innerArea = self.substrates[0].boundingBox()
         for s in self.substrates:
@@ -1847,6 +1855,7 @@ class Panel:
             boardSlot = boardSlot.union(s.exterior())
         boardSlot = boardSlot.buffer(slotwidth, join_style="mitre")
         frameBody = box(*self.boardSubstrate.bounds()).difference(boardSlot)
+        # The slot is milled also around the pockets, there is no need for cutouts
         self.appendSubstrate(frameBody)
 
     def makeRailsTb(self, thickness: KiLength, minHeight: KiLength = 0,
@@ -1893,8 +1902,8 @@ class Panel:
             maxx += diff - diff // 2
         topRail = box(minx, topYInner, maxx, topYOuter)
         bottomRail = box(minx, botYInner, maxx, botYOuter)
-        self.appendSubstrate(topRail)
-        self.appendSubstrate(bottomRail)
+        self._appendFraming(topRail)
+        self._appendFraming(bottomRail)
 
     def makeRailsLr(self, thickness: KiLength, minWidth: KiLength = 0,
                     maxWidth: Optional[KiLength] = None,
@@ -1941,8 +1950,8 @@ class Panel:
             maxy += diff - diff // 2
         leftRail = box(leftXOuter, miny, leftXInner, maxy)
         rightRail = box(rightXInner, miny, rightXOuter, maxy)
-        self.appendSubstrate(leftRail)
-        self.appendSubstrate(rightRail)
+        self._appendFraming(leftRail)
+        self._appendFraming(rightRail)
 
     def makeFrameCutsV(self, innerArea, frameInnerArea, outerArea):
         """
@@ -2425,11 +2434,13 @@ class Panel:
 
         cutouts = shapely.ops.unary_union([x for x in cutouts if x.area > 0])
         tabs = shapely.ops.unary_union(strips).difference(cutouts)
-        # Backbones are already a part of the panel; when there isn't enough space
-        # between them and the boards, the cutouts reach into them
+        # When there isn't enough space around the boards, the cutouts reach into
+        # backbones and framing. Backbones are already a part of the panel, framing
+        # is added later.
+        boards = shapely.ops.unary_union([s.exterior() for s in self.substrates])
+        cutouts = cutouts.difference(boards)
+        self.fullTabCutouts = self.fullTabCutouts.union(cutouts)
         if self.backbonePieces:
-            boards = shapely.ops.unary_union([s.exterior() for s in self.substrates])
-            cutouts = cutouts.difference(boards)
             self.backbonePieces = [x.difference(cutouts) for x in self.backbonePieces]
             self.boardSubstrate.cut(cutouts)
         self.appendSubstrate([x for x in chain(listGeometries(tabs), patches)
@@ -2869,6 +2880,7 @@ class Panel:
         if self.backbonePieces is not None:
             self.backbonePieces = [shapely.affinity.translate(p, vec[0], vec[1])
                                    for p in self.backbonePieces]
+        self.fullTabCutouts = shapely.affinity.translate(self.fullTabCutouts, vec[0], vec[1])
         self.debugReverseTabs = [shapely.affinity.translate(t, vec[0], vec[1])
                                  for t in self.debugReverseTabs]
         self.debugRawFrame = [shapely.affinity.translate(g, vec[0], vec[1])
