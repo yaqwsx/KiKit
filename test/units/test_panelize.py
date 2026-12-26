@@ -845,6 +845,26 @@ def test_buildFullTabsIgnoresTinyStepsInOutline(tmp_path, step):
     assert actual.symmetric_difference(expected).area < fromMm(0.1) ** 2
 
 
+def test_buildFullTabsExtendsPocketsIntoBackbone(tmp_path):
+    # There is no space between the boards and the backbone (#593)
+    pocket = box(0, 5, 3, 15)
+    boards = [box(0, 0, 20, 20).difference(pocket), box(26, 0, 46, 20).difference(translate(pocket, 26))]
+    panel = Panel(str(tmp_path / "panel.kicad_pcb"))
+    for board in boards:
+        s = Substrate([])
+        s.union(scale(board, fromMm(1), fromMm(1), origin=(0, 0)))
+        panel.substrates.append(s)
+        panel.appendSubstrate(s.substrates)
+    panel.buildPartitionLineFromBB()
+    panel.renderBackbone(fromMm(6), 0, True, True)
+    panel.buildFullTabs(fromMm(1))
+
+    expected = unary_union([*boards, box(20, 0, 26, 20)]).difference(box(25, 5, 26, 15))
+    expected = scale(expected, fromMm(1), fromMm(1), origin=(0, 0))
+    actual = panel.boardSubstrate.substrates
+    assert actual.symmetric_difference(expected).area < fromMm(0.1) ** 2
+
+
 def test_buildFullTabsCutsWholeTiltedSide(tmp_path):
     shape = Polygon([(0, 0.4), (100, 0), (100, 20), (0, 20)])
     panel, cuts, _ = buildFullTabsPanel(tmp_path, shape, spacing=3, columns=1, rows=2)

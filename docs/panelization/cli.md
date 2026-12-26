@@ -296,7 +296,7 @@ tabs of type fixed, spacing or annotation for such boards.
 - `cutout`: When your design features open pockets on the side, this parameter
   specifies extra cutout depth in order to ensure that a sharp corner of the
   pocket can be milled. The default is 1 mm. Note that the pocket can be extended
-  only into the space between the boards.
+  only into the space between the boards and into backbones.
 - `patchcorners`: This option has no effect and it is kept only for backward
   compatibility. Corners of the PCB are always filled.
 

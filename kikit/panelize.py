@@ -2423,8 +2423,15 @@ class Panel:
                         cutouts.append(Polygon([corner, corner + depth[h],
                             corner + depth[h] + depth[v], corner + depth[v]]))
 
-        tabs = shapely.ops.unary_union(strips).difference(
-            shapely.ops.unary_union([x for x in cutouts if x.area > 0]))
+        cutouts = shapely.ops.unary_union([x for x in cutouts if x.area > 0])
+        tabs = shapely.ops.unary_union(strips).difference(cutouts)
+        # Backbones are already a part of the panel; when there isn't enough space
+        # between them and the boards, the cutouts reach into them
+        if self.backbonePieces:
+            boards = shapely.ops.unary_union([s.exterior() for s in self.substrates])
+            cutouts = cutouts.difference(boards)
+            self.backbonePieces = [x.difference(cutouts) for x in self.backbonePieces]
+            self.boardSubstrate.cut(cutouts)
         self.appendSubstrate([x for x in chain(listGeometries(tabs), patches)
             if isinstance(x, Polygon) and not x.is_empty])
         return cuts
