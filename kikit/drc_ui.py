@@ -36,7 +36,9 @@ def drc():
     help="Report items that are excluded")
 @click.option("--level", type=EnumType(ReportLevel), default=ReportLevel.error,
     help="Minimum severity to report")
-def run(boardfile, usemm, ignoreexcluded, strict, level):
+@click.option("--schematicParity/--noSchematicParity", default=False,
+    help="Test also parity between the board and its schematic")
+def run(boardfile, usemm, ignoreexcluded, strict, level, schematicparity):
     """
     Check DRC rules. If no rules are validated, the process exists with code 0.
 
@@ -53,7 +55,8 @@ def run(boardfile, usemm, ignoreexcluded, strict, level):
         board = pcbnew.LoadBoard(boardfile)
         if board is None:
             raise RuntimeError(f"Cannot load board '{boardfile}'")
-        failed = runImpl(board, usemm, ignoreexcluded, strict, level, lambda x: print(x))
+        failed = runImpl(board, usemm, ignoreexcluded, strict, level,
+            lambda x: print(x), schematicParity=schematicparity)
         if not failed:
             print("No DRC errors found.")
         else:
