@@ -45,6 +45,7 @@ class KiCADCopperFillMixin(PanelFeature):
             for hole in g.interiors:
                 zoneContainer.Outline().AddHole(linestringToKicad(hole))
             zoneContainer.SetAssignedPriority(0)
+            zoneContainer.SetIslandRemovalMode(pcbnew.ISLAND_REMOVAL_MODE_NEVER)
 
             for l in self.layers:
                 panel._ensureLayerEnabled(l)
@@ -148,6 +149,7 @@ class HexCopperFill(PanelFeature):
             for hole in g.interiors:
                 zoneContainer.Outline().AddHole(linestringToKicad(hole))
             zoneContainer.SetAssignedPriority(0)
+            zoneContainer.SetIslandRemovalMode(pcbnew.ISLAND_REMOVAL_MODE_NEVER)
 
             for l in self.layers:
                 panel._ensureLayerEnabled(l)
