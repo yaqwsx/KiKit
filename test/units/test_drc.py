@@ -1,10 +1,15 @@
+import json
+from pathlib import Path
 from types import SimpleNamespace
 
+import pcbnew
 import pytest
 
 from kikit import drc
 from kikit.drc import CliViolation, DrcExclusion, DrcReport, serializeExclusion
 from kikit.drc_ui import ReportLevel
+
+RESOURCES = Path(__file__).parent.parent / "resources"
 
 
 def item_with_uuid(uuid_value):
@@ -90,3 +95,70 @@ def test_runImplWarningsFailOnlyOnWarningLevel(monkeypatch):
 @pytest.mark.parametrize("level", list(ReportLevel))
 def test_runImplPassesOnEmptyReport(monkeypatch, level):
     assert run_with_report(monkeypatch, level) == (False, [])
+
+
+SLIVERS = [(100, 100), (100, 120)]
+
+
+def sliver_exclusion(position):
+    # KiCAD stores the layer instead of the second item for copper slivers
+    x, y = (pcbnew.FromMM(c) for c in position)
+    return f"copper_sliver|{x}|{y}|{drc.NULL_UUID}|F.Cu"
+
+
+def board_with_slivers(path, exclusions):
+    """
+    Build a board with a copper sliver at each of the SLIVERS positions. Copper
+    slivers are errors and kicad-cli reports them without any related items.
+    """
+    board = pcbnew.BOARD()
+    board.SetFileName(str(path / "board.kicad_pcb"))
+
+    outline = pcbnew.PCB_SHAPE(board, pcbnew.SHAPE_T_RECT)
+    outline.SetStart(pcbnew.VECTOR2I_MM(90, 90))
+    outline.SetEnd(pcbnew.VECTOR2I_MM(130, 130))
+    outline.SetLayer(pcbnew.Edge_Cuts)
+    board.Add(outline)
+
+    for x, y in SLIVERS:
+        polygon = pcbnew.SHAPE_POLY_SET()
+        polygon.NewOutline()
+        for dx, dy in [(0, 0), (10, -0.5), (10, -5), (15, -5),
+                       (15, 5), (10, 5), (10, 0.5)]:
+            polygon.Append(pcbnew.VECTOR2I_MM(x + dx, y + dy))
+        zone = pcbnew.ZONE(board)
+        zone.SetLayer(pcbnew.F_Cu)
+        zone.AddPolygon(polygon.Outline(0))
+        zone.SetFilledPolysList(pcbnew.F_Cu, polygon)
+        zone.SetIsFilled(True)
+        board.Add(zone)
+    board.Save(board.GetFileName())
+
+    project = json.loads(
+        (RESOURCES / "conn.kicad_pro").read_text(encoding="utf-8"))
+    settings = project["board"]["design_settings"]
+    settings["rule_severities"]["copper_sliver"] = "error"
+    settings["drc_exclusions"] = exclusions
+    (path / "board.kicad_pro").write_text(
+        json.dumps(project), encoding="utf-8")
+    return board
+
+
+@pytest.mark.parametrize("excluded, ignoreExcluded, reported", [
+    ([], True, 2),
+    (SLIVERS[:1], True, 1),
+    (SLIVERS, True, 0),
+    (SLIVERS, False, 2),
+])
+def test_exclusionsOfViolationsWithoutItems(
+        tmp_path, excluded, ignoreExcluded, reported):
+    board = board_with_slivers(
+        tmp_path, [sliver_exclusion(x) for x in excluded])
+    messages = []
+
+    failed = drc.runImpl(
+        board, useMm=True, ignoreExcluded=ignoreExcluded, strict=False,
+        level=ReportLevel.error, yieldViolation=messages.append)
+
+    assert "".join(messages).count("[copper_sliver]") == reported
+    assert failed == (reported > 0)

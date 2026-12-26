@@ -40,12 +40,18 @@ class DrcReport:
 
     def pruneExclusions(self, exclusions: List[CliDrcExclusion]) -> None:
         """
-        Given a list of exclusions, prune the report.
+        Given a list of exclusions, prune the report. The violations that KiCAD
+        itself considers excluded are pruned too: the report does not contain
+        the position of the violation, so there is no other way to recognize
+        an excluded violation without related items (e.g., copper sliver).
         """
         prints = set(x.eqRepr() for x in exclusions)
-        self.drc = [x for x in self.drc if x.eqRepr() not in prints]
-        self.unconnected = [x for x in self.unconnected if x.eqRepr() not in prints]
-        self.footprint = [x for x in self.footprint if x.eqRepr() not in prints]
+        def prune(violations: List[CliViolation]) -> List[CliViolation]:
+            return [x for x in violations
+                    if not x.excluded and x.eqRepr() not in prints]
+        self.drc = prune(self.drc)
+        self.unconnected = prune(self.unconnected)
+        self.footprint = prune(self.footprint)
 
 @dataclass
 class CliViolation:
@@ -54,6 +60,7 @@ class CliViolation:
     description: str
     severity: str
     items: List[Dict] = field(default_factory=list)
+    excluded: bool = False
 
     def format(self, units: Any) -> str:
         head = f"[{self.type}]: {self.description}\n    Severity: {self.severity}"
@@ -148,7 +155,8 @@ def _runCliDrc(kicadCli: str, boardFile: str, strict: bool) -> DrcReport:
             type=v["type"],
             description=v["description"],
             severity=v["severity"],
-            items=v.get("items", [])
+            items=v.get("items", []),
+            excluded=v.get("excluded", False)
         ) for v in items]
 
     return DrcReport(
