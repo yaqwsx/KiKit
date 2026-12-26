@@ -187,9 +187,12 @@ options.
   every other backbone.
 - `vbonefirst`, `hbonefirst`: Specify first backbone to render. Allows to
   specify the offset when skipping backbones. The offset is indexed from 1.
-- `vbonecut`, `hbonecut`: true/false. If there are both backbones specified,
-  specifies if there should be a vertical or horizontal cut (or both) where the
-  backbones cross.
+- `vbonecut`, `hbonecut`: true/false. Specifies if the vertical (horizontal)
+  backbones should be cut into pieces in the gaps between the boards. Both are
+  enabled by default. Note that the cuts are perpendicular to the backbone and
+  they are made even if there are no tabs in the gap. E.g., with `cuts: vcuts`,
+  `hbonecut: true` creates vertical V-cuts across the whole panel. Disable the
+  option to keep the backbones in one piece.
 
 #### Plugin
 
