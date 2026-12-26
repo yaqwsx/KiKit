@@ -4179,16 +4179,30 @@ default</p>
 Take a list of cuts and perform mouse bites. The cuts can be prolonged
 to</p>
 <h4 id="makerailslr"><code>makeRailsLr</code></h4>
-<p><div class="highlight"><pre><span></span><code><a id="__codelineno-50-1" name="__codelineno-50-1" href="#__codelineno-50-1"></a>makeRailsLr(self, thickness, minWidth=0, maxWidth=None)
+<p><div class="highlight"><pre><span></span><code><a id="__codelineno-50-1" name="__codelineno-50-1" href="#__codelineno-50-1"></a>makeRailsLr(self, thickness, minWidth=0, maxWidth=None, hspace=None, minHeight=0, 
+<a id="__codelineno-50-2" name="__codelineno-50-2" href="#__codelineno-50-2"></a>            maxHeight=None)
 </code></pre></div>
 Adds a rail to left and right. You can specify minimal width the panel
-has to feature.</p>
+has to feature. You can also specify maximal width of the panel. If the
+width would be exceeded, error is set.</p>
+<p>If the panel is shorter than minHeight, the rails are symmetrically
+extended beyond the boards. If it is taller than maxHeight, error is
+set.</p>
+<p>If hspace is specified, the rails are placed at exact hspace distance
+from the board bounding box (using boardsBBox). If hspace is None, the
+rails are placed flush against the panel bounding box (legacy behavior).</p>
 <h4 id="makerailstb"><code>makeRailsTb</code></h4>
-<p><div class="highlight"><pre><span></span><code><a id="__codelineno-51-1" name="__codelineno-51-1" href="#__codelineno-51-1"></a>makeRailsTb(self, thickness, minHeight=0, maxHeight=None)
+<p><div class="highlight"><pre><span></span><code><a id="__codelineno-51-1" name="__codelineno-51-1" href="#__codelineno-51-1"></a>makeRailsTb(self, thickness, minHeight=0, maxHeight=None, vspace=None, minWidth=0, 
+<a id="__codelineno-51-2" name="__codelineno-51-2" href="#__codelineno-51-2"></a>            maxWidth=None)
 </code></pre></div>
 Adds a rail to top and bottom. You can specify minimal height the panel
 has to feature. You can also specify maximal height of the panel. If the
-height would be exceeded, TooLargeError is raised.</p>
+height would be exceeded, error is set.</p>
+<p>If the panel is narrower than minWidth, the rails are symmetrically
+extended beyond the boards. If it is wider than maxWidth, error is set.</p>
+<p>If vspace is specified, the rails are placed at exact vspace distance
+from the board bounding box (using boardsBBox). If vspace is None, the
+rails are placed flush against the panel bounding box (legacy behavior).</p>
 <h4 id="maketightframe"><code>makeTightFrame</code></h4>
 <p><div class="highlight"><pre><span></span><code><a id="__codelineno-52-1" name="__codelineno-52-1" href="#__codelineno-52-1"></a>makeTightFrame(self, width, slotwidth, hspace, vspace, minWidth=0, minHeight=0, 
 <a id="__codelineno-52-2" name="__codelineno-52-2" href="#__codelineno-52-2"></a>               maxWidth=None, maxHeight=None)

@@ -3007,9 +3007,15 @@ left/right rails.</p>
 <li><code>mintotalheight</code>, <code>mintotalwidth</code> – if needed, add extra material to the rail
   or frame to meet the minimal requested size. Useful for services that require
   minimal panel size.</li>
+<li><code>maxtotalheight</code>, <code>maxtotalwidth</code> – maximal size of the panel. If the panel
+  exceeds it, KiKit reports an error.</li>
 </ul>
 <h4 id="railstbrailslr">Railstb/Railslr</h4>
 <p>Add rail (either on top and bottom or on left and right) to the panel.</p>
+<p>If the panel is smaller than the minimal requested size, the rails get wider to
+meet the size in the direction across the rails (<code>mintotalheight</code> for <code>railstb</code>,
+<code>mintotalwidth</code> for <code>railslr</code>). In the direction along the rails, the rails are
+symmetrically extended beyond the boards.</p>
 <h4 id="frame">Frame</h4>
 <p>Add a frame around the board.</p>
 <ul>
