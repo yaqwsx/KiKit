@@ -487,6 +487,44 @@ def test_outlineStrayShortSegment():
         extractRings([outlineSegment((0, 0), (5000, 0))])
 
 
+@pytest.mark.parametrize("gaps", [(0, 0), (60, 0), (60, 200), (-3000, 1000), (9000, 9000)])
+def test_outlineGapTwoArcs(gaps):
+    r = fromMm(10)
+    shapes = [
+        outlineArc((r, 0), (0, r), (-r, 0)),
+        outlineArc((-r, gaps[0]), (0, -r), (r, gaps[1]))]
+
+    substrate = Substrate(shapes).substrates
+    assert substrate.is_valid
+    assert substrate.area == pytest.approx(math.pi * r ** 2, rel=2e-3)
+
+
+@pytest.mark.parametrize("angle", range(0, 360, 30))
+@pytest.mark.parametrize("gap", [30, 60, 5000])
+def test_outlineGapOvershoot(gap, angle):
+    def outline(offset):
+        start, right, top = (0, 0), (fromMm(10), 0), (fromMm(5), fromMm(9))
+        end = round(top[0] + offset[0]), round(top[1] + offset[1])
+        return Substrate([
+            outlineSegment(start, right),
+            outlineArc(right, (fromMm(9), fromMm(6)), end),
+            outlineArc(top, (fromMm(1), fromMm(6)), start)]).substrates
+    angle = math.radians(angle)
+
+    substrate = outline((gap * math.cos(angle), gap * math.sin(angle)))
+    assert substrate.is_valid
+    assert substrate.area == pytest.approx(outline((0, 0)).area, rel=2e-3)
+
+
+@pytest.mark.parametrize("stray", [
+    [((0, 0), (5000000, 0)), ((0, 5000), (5000000, 5000))],
+    [((0, 0), (5000000, 0)), ((0, 0), (5000000, 0))],
+    [((0, 0), (2000000, 0)), ((0, 5000), (1000000, 5000)), ((1000000, 5000), (2000000, 5000))]])
+def test_outlineDoubledLine(stray):
+    with pytest.raises(PositionError):
+        Substrate([outlineSegment(a, b) for a, b in stray])
+
+
 @pytest.mark.parametrize("length, count", [(0, 4), (30, 4), (195, 5), (900, 5), (2000, 5)])
 def test_extractRingsShortSegment(length, count):
     # One side of the square is split, so it starts with a segment of given length

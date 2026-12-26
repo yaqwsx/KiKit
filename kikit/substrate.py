@@ -12,6 +12,7 @@ from kikit.intervals import Interval, BoxNeighbors, BoxPartitionLines
 import pcbnew
 from enum import IntEnum
 from itertools import product
+from collections import Counter
 
 from typing import Iterable, List, Tuple, Union
 
@@ -132,6 +133,13 @@ def isValidPcbShape(g):
     return g.GetShape() != pcbnew.S_SEGMENT or \
         roundPoint(getStartPoint(g)) != roundPoint(getEndPoint(g))
 
+def discontinuousOutlineError(point):
+    return PositionError("Discontinuous outline at [{}, {}]. This may have several causes:\n" +
+                         "    - The outline in really discontinuous. Check the coordinates in your source board.\n" +
+                         "    - You haven't included all the outlines or in the case of multi-design,\n" +
+                         "      you have included a part of outline from a neighboring board.",
+                         point)
+
 def connectLooseEnds(geometryList, coincidencePoints):
     """
     Connect endpoints that don't coincide with any other endpoint to the closest
@@ -177,11 +185,7 @@ def extractRings(geometryList):
     for point, items in coincidencePoints.items():
         l = len(items)
         if l == 1:
-            raise PositionError("Discontinuous outline at [{}, {}]. This may have several causes:\n" +
-                                "    - The outline in really discontinuous. Check the coordinates in your source board.\n" +
-                                "    - You haven't included all the outlines or in the case of multi-design,\n" +
-                                "      you have included a part of outline from a neighboring board.",
-                                point)
+            raise discontinuousOutlineError(point)
         if l == 2:
             continue
         raise PositionError("Multiple outlines ({}) at [{{}}, {{}}]".format(l), point)
@@ -203,12 +207,7 @@ def commonEndPoint(a, b):
     bStart, bEnd = getStartPoint(b), getEndPoint(b)
     if roundPoint(aStart) == roundPoint(bStart) or roundPoint(aStart) == roundPoint(bEnd):
         return aStart
-    if roundPoint(aEnd) == roundPoint(bStart) or roundPoint(aEnd) == roundPoint(bEnd):
-        return aEnd
-    # There is a tiny gap between the entities
-    def distance(point):
-        return min(math.dist(point, bStart), math.dist(point, bEnd))
-    return aStart if distance(aStart) < distance(aEnd) else aEnd
+    return aEnd
 
 def approximateArc(arc, endWith):
     """
@@ -324,12 +323,71 @@ def rectToShapely(rect):
     # works correctly even when the rect is rotated.
     return poly.buffer(-radius, join_style='round').buffer(radius, join_style='round')
 
+def findGap(ring, geometryList):
+    """
+    Return an endpoint in the ring that doesn't coincide with any other or None
+    """
+    ends = Counter(roundPoint(getter(geometryList[idx]))
+        for idx in ring for getter in (getStartPoint, getEndPoint))
+    return next((point for point, count in ends.items() if count == 1), None)
+
+def orientRing(ring, geometryList):
+    """
+    Return a list of (start, end) points of the ring entities in the direction
+    of the walk, such that the total length of the gaps is minimal.
+    """
+    ends = [(getStartPoint(geometryList[i]), getEndPoint(geometryList[i])) for i in ring]
+    options = [((a, b), (b, a)) for a, b in ends]
+    candidates = []
+    for first in options[0]:
+        # The best (gap length, reversed links to the predecessors) for each
+        # orientation of the last visited entity
+        paths = [(0, (first, None))]
+        for option in options[1:]:
+            paths = [min(((length + math.dist(path[0][1], o[0]), (o, path))
+                          for length, path in paths), key=lambda x: x[0])
+                     for o in option]
+        candidates += [(length + math.dist(path[0][1], first[0]), path) for length, path in paths]
+    _, path = min(candidates, key=lambda x: x[0])
+    oriented = []
+    while path is not None:
+        oriented.append(path[0])
+        path = path[1]
+    return oriented[::-1]
+
+def gappedRingToShapely(ring, geometryList, gap):
+    """
+    Convert a ring with tiny gaps into a shapely polygon. Every entity is
+    extended to start where the previous one ends.
+    """
+    outline = []
+    for idx, (_, end) in zip(ring, orientRing(ring, geometryList)):
+        shape = geometryList[idx].GetShape()
+        if shape == STROKE_T.S_ARC:
+            outline += approximateArc(geometryList[idx], end)[1:]
+        elif shape == STROKE_T.S_CURVE:
+            outline += approximateBezier(geometryList[idx], end)[1:]
+        elif shape == STROKE_T.S_SEGMENT:
+            outline.append(end)
+        else:
+            raise discontinuousOutlineError(gap)
+    if len(outline) >= 3:
+        polygon = Polygon(outline)
+        # Stray entities close to each other form only a narrow sliver
+        if polygon.is_valid and polygon.area > OUTLINE_GAP_TOLERANCE * polygon.length:
+            return polygon
+    raise discontinuousOutlineError(gap)
+
 def toShapely(ring, geometryList):
     """
     Take a list of indices representing a ring from PCB_SHAPE entities and
     convert them into a shapely polygon. The segments are expected to be
-    continuous. Arcs & others are broken down into lines.
+    continuous up to OUTLINE_GAP_TOLERANCE. Arcs & others are broken down into
+    lines.
     """
+    gap = findGap(ring, geometryList)
+    if gap is not None:
+        return gappedRingToShapely(ring, geometryList, gap)
     outline = []
     for idxA, idxB in zip(ring, ring[1:] + ring[:1]):
         shape = geometryList[idxA].GetShape()
@@ -350,7 +408,16 @@ def toShapely(ring, geometryList):
             outline.append(commonEndPoint(geometryList[idxA], geometryList[idxB]))
         else:
             raise RuntimeError(f"Unsupported shape {shape} in outline")
-    return Polygon(outline)
+    if len(outline) < 3:
+        raise PositionError("Duplicate line in the outline at [{}, {}]", outline[0])
+    polygon = Polygon(outline)
+    if not polygon.is_valid:
+        # Coinciding ends can still differ by tens of nanometers and cross
+        try:
+            return gappedRingToShapely(ring, geometryList, outline[0])
+        except PositionError:
+            pass
+    return polygon
 
 def buildContainmentGraph(polygons):
     """
