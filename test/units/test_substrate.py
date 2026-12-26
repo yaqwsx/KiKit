@@ -400,3 +400,24 @@ def test_substrateUnionPrecisionAndContact(bounds, floating):
     assert first.substrates.is_valid
     assert first.substrates.equals(expected)
     assert shapely.get_precision(first.substrates) == shapely.get_precision(expected)
+
+
+@pytest.mark.parametrize("length, count", [(0, 4), (30, 4), (195, 5), (900, 5), (2000, 5)])
+def test_extractRingsShortSegment(length, count):
+    # One side of the square is split, so it starts with a segment of given length
+    size = fromMm(10)
+    points = [(0, 0), (size, 0), (size, size), (length, size), (0, size)]
+    shapes = []
+    for start, end in zip(points, points[1:] + points[:1]):
+        segment = pcbnew.PCB_SHAPE()
+        segment.SetShape(pcbnew.SHAPE_T_SEGMENT)
+        segment.SetStart(pcbnew.VECTOR2I(*start))
+        segment.SetEnd(pcbnew.VECTOR2I(*end))
+        shapes.append(segment)
+
+    rings = extractRings(shapes)
+
+    assert len(rings) == 1
+    assert len(rings[0]) == count
+    # Points are matched on a 100 nm grid, so a vertex can move by that much
+    assert Substrate(shapes).substrates.area == pytest.approx(size ** 2, abs=100 * size)
