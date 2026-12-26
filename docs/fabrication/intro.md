@@ -18,7 +18,9 @@ All commands also support the following options:
 
 - `--drc\--no-drc` (default `--drc`). Check for DRC violations before exporting
   the files. With this options, you won't send a board that fails DRC to your
-  manufacturer.
+  manufacturer. The check is performed by `kicad-cli`. KiKit chooses the one with
+  the same version as the used `pcbnew` module. If you want to use a different
+  one, set the environment variable `KICAD_CLI` to its path.
 - `--nametemplate <str>`:  If you want to name your files differently, specify
   this option. This option takes a string that should contain `{}`. This string
   will be replaced by `gerber`, `pos` or `bom` in the out file names. The

@@ -3,7 +3,10 @@ Locating of the kicad-cli binary that is shipped with KiCAD.
 """
 import importlib.util
 import os
+import re
 import shutil
+import subprocess
+import sys
 from pathlib import Path
 from typing import List
 
@@ -17,7 +20,8 @@ class KicadCliNotFound(RuntimeError):
             f"Searched in:\n{places}\n"
             "kicad-cli is a part of KiCAD 9 and 10. Make sure that your KiCAD "
             "installation is complete and add the directory with kicad-cli to "
-            "the PATH environment variable. The usual locations are:\n"
+            "the PATH environment variable or set the KICAD_CLI environment "
+            "variable to the path of kicad-cli. The usual locations are:\n"
             "  - macOS: /Applications/KiCad/KiCad.app/Contents/MacOS\n"
             "  - Windows: C:\\Program Files\\KiCad\\<version>\\bin\n"
             "  - Linux: /usr/bin")
@@ -54,13 +58,47 @@ def _binaryDirs(modulePath: Path) -> List[Path]:
             dirs.append(parent)
     return dirs
 
+def _version(text: str) -> str:
+    """
+    Extract version number from a KiCAD version, which can have a suffix
+    """
+    match = re.match(r"\d+(\.\d+)*", text.strip())
+    return match.group(0) if match else ""
+
+def _matchesPcbnew(kicadCli: str) -> bool:
+    """
+    Tell if the binary has the same version as the pcbnew module
+    """
+    import pcbnew
+    try:
+        proc = subprocess.run([kicadCli, "version"], capture_output=True,
+                              text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    version = _version(proc.stdout)
+    return version != "" and version == _version(pcbnew.GetBuildVersion())
+
 def findKicadCli() -> str:
     """
-    Return path to the kicad-cli binary. PATH takes precedence over the
-    installation the pcbnew module comes from. Raises KicadCliNotFound.
+    Return path to the kicad-cli binary: the one from PATH if it has the same
+    version as the pcbnew module, otherwise the one from the installation the
+    module comes from. A different version might not be able to read the board
+    or might check it differently, so it is used only if there is no other. The
+    user can choose the binary by the environment variable KICAD_CLI. Raises
+    KicadCliNotFound.
     """
+    override = os.environ.get("KICAD_CLI")
+    if override:
+        binary = shutil.which(override)
+        if binary is None:
+            raise RuntimeError(
+                f"KICAD_CLI is set to '{override}', which is not an executable")
+        return binary
+
+    # The binary in PATH can be a wrapper that prepares environment for KiCAD,
+    # thus do not bypass it unless it is necessary
     inPath = shutil.which("kicad-cli")
-    if inPath is not None:
+    if inPath is not None and _matchesPcbnew(inPath):
         return inPath
 
     searched: List[Path] = []
@@ -73,4 +111,10 @@ def findKicadCli() -> str:
                 candidate = directory / name
                 if candidate.is_file():
                     return str(candidate)
+
+    if inPath is not None:
+        sys.stderr.write(
+            f"Warning: {inPath} has a different version than the pcbnew module. "
+            "Set the KICAD_CLI environment variable to use another one.\n")
+        return inPath
     raise KicadCliNotFound(searched)
