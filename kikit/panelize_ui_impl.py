@@ -464,15 +464,17 @@ def buildFraming(preset, panel):
         if type == "railstb":
             panel.makeRailsTb(framingPreset["width"],
                 framingPreset["mintotalheight"], framingPreset["maxtotalheight"],
-                framingPreset["mintotalwidth"], framingPreset["maxtotalwidth"],
-                vspace=framingPreset["vspace"])
+                vspace=framingPreset["vspace"],
+                minWidth=framingPreset["mintotalwidth"],
+                maxWidth=framingPreset["maxtotalwidth"])
             addFilletAndChamfer(framingPreset, panel)
             return []
         if type == "railslr":
             panel.makeRailsLr(framingPreset["width"],
                 framingPreset["mintotalwidth"], framingPreset["maxtotalwidth"],
-                framingPreset["mintotalheight"], framingPreset["maxtotalheight"],
-                hspace=framingPreset["hspace"])
+                hspace=framingPreset["hspace"],
+                minHeight=framingPreset["mintotalheight"],
+                maxHeight=framingPreset["maxtotalheight"])
             addFilletAndChamfer(framingPreset, panel)
             return []
         if type == "frame":

@@ -1683,14 +1683,16 @@ class Panel:
 
     def makeRailsTb(self, thickness: KiLength, minHeight: KiLength = 0,
                     maxHeight: Optional[KiLength] = None,
+                    vspace: Optional[KiLength] = None,
                     minWidth: KiLength = 0,
-                    maxWidth: Optional[KiLength] = None,
-                    vspace: Optional[KiLength] = None) -> None:
+                    maxWidth: Optional[KiLength] = None) -> None:
         """
         Adds a rail to top and bottom. You can specify minimal height the panel
         has to feature. You can also specify maximal height of the panel. If the
-        height would be exceeded, error is set. You can also specify minimal and
-        maximal width to extend the rails beyond the board area.
+        height would be exceeded, error is set.
+
+        If the panel is narrower than minWidth, the rails are symmetrically
+        extended beyond the boards. If it is wider than maxWidth, error is set.
 
         If vspace is specified, the rails are placed at exact vspace distance
         from the board bounding box (using boardsBBox). If vspace is None, the
@@ -1728,13 +1730,17 @@ class Panel:
 
     def makeRailsLr(self, thickness: KiLength, minWidth: KiLength = 0,
                     maxWidth: Optional[KiLength] = None,
+                    hspace: Optional[KiLength] = None,
                     minHeight: KiLength = 0,
-                    maxHeight: Optional[KiLength] = None,
-                    hspace: Optional[KiLength] = None) -> None:
+                    maxHeight: Optional[KiLength] = None) -> None:
         """
         Adds a rail to left and right. You can specify minimal width the panel
-        has to feature. You can also specify minimal and maximal height to
-        extend the rails beyond the board area.
+        has to feature. You can also specify maximal width of the panel. If the
+        width would be exceeded, error is set.
+
+        If the panel is shorter than minHeight, the rails are symmetrically
+        extended beyond the boards. If it is taller than maxHeight, error is
+        set.
 
         If hspace is specified, the rails are placed at exact hspace distance
         from the board bounding box (using boardsBBox). If hspace is None, the
