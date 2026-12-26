@@ -26,7 +26,7 @@ jobs:
             libgraphicsmagick1-dev libmagickcore-dev \
             openscad bats
           sudo env PYTHONPATH=$PYTHONPATH LD_LIBRARY_PATH=$LD_LIBRARY_PATH \
-            python -m pip install --break-system-packages -e .\[dev\]
+            python -m pip install --break-system-packages -e .\[dev,present\]
       - run: make test
       - run: sudo env PYTHONPATH=$PYTHONPATH LD_LIBRARY_PATH=$LD_LIBRARY_PATH make package
   build-pcm:

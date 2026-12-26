@@ -8,7 +8,6 @@ import shutil
 import subprocess
 import tempfile
 import markdown2
-import pybars
 from datetime import datetime
 from kikit import export
 
@@ -150,9 +149,26 @@ class Template:
         self.repository = rep
 
 
+def importTemplateRenderer():
+    """
+    Return the function rendering HTML templates. It is provided by PcbDraw,
+    which is an optional dependency, therefore, import it only when needed.
+    """
+    try:
+        from pcbdraw.html_template import render_template
+    except ImportError as e:
+        raise RuntimeError(
+            "Presentation pages require PcbDraw 1.5.0 or newer installed in the "
+            f"same Python environment as KiKit ({e}). "
+            "Install it via 'pip install \"kikit[present]\"'") from e
+    return render_template
+
+
 class HtmlTemplate(Template):
     def __init__(self, path):
         super().__init__(path)
+        # Fail early, before we spend time on rendering the boards
+        self.renderTemplate = importTemplateRenderer()
 
     def addDescriptionFile(self, description):
         if not description.endswith(".md"):
@@ -161,9 +177,9 @@ class HtmlTemplate(Template):
 
     def _renderPage(self, outputDirectory):
         with open(os.path.join(self.directory, "index.html"), encoding="utf-8") as templateFile:
-            template = pybars.Compiler().compile(templateFile.read())
+            template = templateFile.read()
         gitRev = self.gitRevision()
-        content = template({
+        content = self.renderTemplate(template, {
             "repo": self.repository,
             "gitRev": gitRev,
             "gitRevShort": gitRev[:7] if gitRev else None,
