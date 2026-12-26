@@ -8,7 +8,7 @@ import shutil
 import subprocess
 import tempfile
 import markdown2
-import pybars
+from kikit.html_template import renderTemplate
 from datetime import datetime
 from kikit import export
 
@@ -161,17 +161,16 @@ class HtmlTemplate(Template):
 
     def _renderPage(self, outputDirectory):
         with open(os.path.join(self.directory, "index.html"), encoding="utf-8") as templateFile:
-            template = pybars.Compiler().compile(templateFile.read())
-        gitRev = self.gitRevision()
-        content = template({
-            "repo": self.repository,
-            "gitRev": gitRev,
-            "gitRevShort": gitRev[:7] if gitRev else None,
-            "datetime": self.currentDateTime(),
-            "name": self.name,
-            "boards": self.boards,
-            "description": self.description
-        })
+            gitRev = self.gitRevision()
+            content = renderTemplate(templateFile.read(), {
+                "repo": self.repository,
+                "gitRev": gitRev,
+                "gitRevShort": gitRev[:7] if gitRev else None,
+                "datetime": self.currentDateTime(),
+                "name": self.name,
+                "boards": self.boards,
+                "description": self.description
+            })
         with open(os.path.join(outputDirectory, "index.html"),"w", encoding="utf-8") as outFile:
             outFile.write(content)
 
