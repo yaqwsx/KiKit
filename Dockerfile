@@ -35,8 +35,7 @@ RUN pip3 install --break-system-packages \
     "shapely >= 2.0.3" \
     "click >= 7.1" \
     "markdown2 >= 2.4" \
-    "solidpython >= 1.1.2" \
-    "commentjson >= 0.9"
+    "solidpython >= 1.1.2"
 
 # create a new stage for building and installing KiKit
 FROM base AS build
