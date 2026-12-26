@@ -2305,103 +2305,128 @@ class Panel:
                 a = TabAnnotation(None, (x, y), dir, width)
                 self.substrates[i].annotations.append(a)
 
-    def _buildSingleFullTab(self, s: Substrate, a: KiPoint, b: KiPoint,
-                            cutoutDepth: KiLength, patchConrners: bool) \
-            -> Tuple[List[LineString], List[Polygon]]:
-        partitionFace = LineString([a, b])
+    def _splitFreeCorners(self, s: Substrate) -> Tuple[List[Polygon], List[Polygon]]:
+        """
+        Split the area between the substrate and its bounding box into convex
+        corners (fillets and chamfers) and open pockets on the side.
+        """
+        tolerance = fromMm(0.05) # Narrower features cannot be milled
+        exterior = s.exterior()
+        concavities = exterior.convex_hull.difference(exterior)
+        corners, pockets = [], []
+        for area in listGeometries(box(*s.bounds()).difference(exterior)):
+            # A side slightly off the bounding box forms a narrow sliver that can
+            # connect pockets and corners together. Get rid of it by opening.
+            opened = area.buffer(-tolerance, join_style="mitre").buffer(tolerance, join_style="mitre")
+            # Undo rounding errors introduced by the opening
+            opened = shapely.snap(opened, area, 0.5)
+            areaPockets = [x for x in listGeometries(opened)
+                if not x.intersection(concavities).buffer(-tolerance).is_empty]
+            pockets += areaPockets
+            corners += listGeometries(area.difference(shapely.ops.unary_union(areaPockets))) \
+                if areaPockets else [area]
+        return [x for x in corners if isinstance(x, Polygon)], pockets
 
-        npa, npb = np.array(a), np.array(b)
-
-        spanDirection = np.around(normalize(npb - npa), 2)
-        spanDirection = np.array([spanDirection[1], -spanDirection[0]])
-
-        # We have to ensure that the direction always points towards the substrate
-        midpoint = np.array(s.midpoint())
-        if np.dot(midpoint - npa, spanDirection) < 0:
-            spanDirection = -spanDirection
-
-        spanDistance = max(partitionFace.distance(Point(*x)) for x in s.exteriorRing().coords)
-
-        sideEdge = spanDirection * spanDistance
-        candidateBox = Polygon([npa - spanDirection, npb - spanDirection, npb + sideEdge, npa + sideEdge])
-        faceCandidate = s.exterior().intersection(candidateBox)
-
-        expectedDirection = np.around(normalize(npb - npa), 2)
-        faceSegments = [LineString(x) for x in linestringToSegments(faceCandidate.exterior)
-            if np.array_equal(
-                np.around(normalize(np.array(x[0]) - np.array(x[1])), 2),
-                expectedDirection) or
-               np.array_equal(
-                np.around(normalize(np.array(x[1]) - np.array(x[0])), 2),
-                expectedDirection)]
-        faceDistances = [(x, np.around(partitionFace.distance(x), 2)) for x in faceSegments]
-        minFaceDistance = min(faceDistances, key=lambda x: x[1])[1]
-
-        cutFaces = [x for x, d in faceDistances if abs(d - minFaceDistance) < SHP_EPSILON]
-        tabs, cuts = [], []
-        for cutLine in listGeometries(shapely.ops.unary_union(cutFaces)):
-            if minFaceDistance > 0: # Do not generate degenerated polygons
-                polygon = Polygon(list(cutLine.coords) +
-                    [np.array(cutLine.coords[-1]) - minFaceDistance * spanDirection,
-                    np.array(cutLine.coords[0]) - minFaceDistance * spanDirection])
-                tabs.append(polygon)
-            cuts.append(LineString(list(cutLine.coords)[::-1]))
-
-        solidThickness = max(0, minFaceDistance - cutoutDepth)
-        if solidThickness != 0:
-            tabs.append(Polygon([npa, npb,
-                                 npb + spanDirection * solidThickness,
-                                 npa + spanDirection * solidThickness]))
-        if patchConrners:
-            # Generate corner patches - we don't want cutouts on the board corners,
-            # so we create a triangle that will patch it.
-            for point in [npa, npb]:
-                corner = min(s.exteriorRing().coords, key=lambda x: Point(*x).distance(Point(*point)))
-                patch = Polygon([point, corner, corner - minFaceDistance * spanDirection])
-                tabs.append(patch)
-        return cuts, tabs
-
+    def _fullTabFaces(self, s: Substrate, side: LineString) -> List[LineString]:
+        """
+        Find flat faces of the substrate that lie on the given side of its
+        bounding box. Return an empty list if the side is curved.
+        """
+        direction = np.around(normalize(np.array(side.coords[1]) - side.coords[0]), 2)
+        ring = shapely.geometry.polygon.orient(s.exterior(), -1).exterior
+        faces = []
+        for a, b in linestringToSegments(ring):
+            faceDirection = np.around(normalize(np.array(b) - np.array(a)), 2)
+            if np.array_equal(faceDirection, direction) or np.array_equal(-faceDirection, direction):
+                face = LineString([a, b])
+                faces.append((face, np.around(side.distance(face), 2)))
+        distance = min([d for _, d in faces], default=np.inf)
+        if distance > fromMm(0.1):
+            return []
+        return [x for x, d in faces if abs(d - distance) < SHP_EPSILON]
 
     def buildFullTabs(self, cutoutDepth: KiLength, patchCorners: bool = True) \
             -> List[shapely.geometry.LineString]:
         """
         Make full tabs. This strategy basically cuts the bounding boxes of the
-        PCBs. Not suitable for mousebites or PCB that doesn't have a rectangular
-        outline. Expects there is a valid partition line.
+        PCBs. It is suitable for rectangular PCBs, possibly with rounded corners
+        and with pockets on the sides. Pockets are extended by cutoutDepth into
+        the tab, so their corners can be milled. Not suitable for mousebites.
+        Reports an error for boards with curved sides. Expects there is a valid
+        partition line.
+
+        The argument patchCorners has no effect; convex corners of the boards
+        are always filled.
 
         Return a list of cuts.
         """
-        # The general idea is to take each partition line, extrude it towards
-        # the PCB and find the intersection. From the intersection we extract
-        # all lines that are parallel to the partition line and only choose the
-        # closest one. Those line should be the facing edges of the PCB and
-        # thus, the cust we want to perfom. To make the tabs stiffer, we fill up
-        # the cutouts.
-        cuts = []
+        # For each side of the PCB that faces a partition line, we:
+        # - fill the whole strip between the partition line and the bounding box,
+        # - fill the rounded corners at the ends of the side,
+        # - extend the mouths of the pockets into the strip,
+        # - cut along the flat faces of the PCB.
+        cuts, strips, patches, cutouts = [], [], [], []
         for s in self.substrates:
+            minx, miny, maxx, maxy = s.bounds()
+            facing = {} # Outward direction -> (side, partition line segments)
             for fragment in listGeometries(s.partitionLine):
                 for a, b in linestringToSegments(fragment):
-                    c, t = self._buildSingleFullTab(s, a, b, cutoutDepth, patchCorners)
-                    self.appendSubstrate(t)
-                    cuts += c
+                    if abs(a[0] - b[0]) < abs(a[1] - b[1]):
+                        right = a[0] > (minx + maxx) / 2
+                        x = maxx if right else minx
+                        outward, side = (1 if right else -1, 0), LineString([(x, miny), (x, maxy)])
+                    else:
+                        bottom = a[1] > (miny + maxy) / 2
+                        y = maxy if bottom else miny
+                        outward, side = (0, 1 if bottom else -1), LineString([(minx, y), (maxx, y)])
+                    facing.setdefault(outward, (side, []))[1].append((a, b))
 
-        # Fill any concavities between rounded-corner boards by adding
-        # filler substrate in the space between the boards and their
-        # convex hull. This replaces the per-corner triangle patches which
-        # created spike artifacts when boards had rounded corners. The
-        # original boards' interior holes (routed cutouts on Edge.Cuts) are
-        # subtracted back out so they are not inadvertently filled in.
-        hull = self.boardSubstrate.substrates.convex_hull
-        filler = hull.difference(self.boardSubstrate.substrates)
-        boardInteriors = [
-            Polygon(ring)
-            for s in self.substrates
-            for ring in s.substrates.interiors
-        ]
-        if boardInteriors:
-            filler = filler.difference(shapely.ops.unary_union(boardInteriors))
-        self.appendSubstrate(filler)
+            faces = {o: self._fullTabFaces(s, side) for o, (side, _) in facing.items()}
+            curved = [facing[o][0] for o, f in faces.items() if not f]
+            if curved:
+                self.reportError(toKiCADPoint(curved[0].centroid.coords[0]),
+                    "Cannot build full tabs: a side of the board has no flat face to cut along.\n"
+                    "Full tabs are suitable only for rectangular boards (possibly with pockets\n"
+                    "and rounded corners). Use tabs of type fixed, spacing or annotation and\n"
+                    "leave some space between the boards.")
+                continue
 
+            corners, pockets = self._splitFreeCorners(s)
+            cutouts += pockets
+            for outward, (side, segments) in facing.items():
+                patches += [c for c in corners if c.intersection(side).length > SHP_EPSILON]
+                for a, b in segments:
+                    # Projection of the segment on the side of the bounding box
+                    pa, pb = [(side.coords[0][0], x[1]) if outward[0] else (x[0], side.coords[0][1])
+                                for x in (a, b)]
+                    if np.dot(np.array(a) - pa, outward) > 0:
+                        strips.append(Polygon([a, b, pb, pa]))
+                    low, high = np.minimum(pa, pb), np.maximum(pa, pb)
+                    reach = np.abs(outward) * max(maxx - minx, maxy - miny)
+                    window = box(*(low - reach), *(high + reach))
+                    for face in listGeometries(shapely.ops.unary_union(faces[outward]).intersection(window)):
+                        if isinstance(face, LineString) and not face.is_empty:
+                            cuts.append(LineString(list(face.coords)[::-1]))
+
+            depth = {o: np.array(o) * cutoutDepth for o in facing}
+            for pocket in pockets:
+                for outward, (side, _) in facing.items():
+                    for mouth in linestringToSegments(pocket.exterior):
+                        if any(side.distance(Point(x)) > 0.5 for x in mouth):
+                            continue
+                        a, b = np.array(mouth[0]), np.array(mouth[1])
+                        cutouts.append(Polygon([a - outward, b - outward,
+                            b + depth[outward], a + depth[outward]]))
+                for h, v in product([x for x in facing if x[0]], [x for x in facing if x[1]]):
+                    corner = np.array((maxx if h[0] > 0 else minx, maxy if v[1] > 0 else miny))
+                    if pocket.distance(Point(corner)) < SHP_EPSILON:
+                        cutouts.append(Polygon([corner, corner + depth[h],
+                            corner + depth[h] + depth[v], corner + depth[v]]))
+
+        tabs = shapely.ops.unary_union(strips).difference(
+            shapely.ops.unary_union([x for x in cutouts if x.area > 0]))
+        self.appendSubstrate([x for x in chain(listGeometries(tabs), patches)
+            if isinstance(x, Polygon) and not x.is_empty])
         return cuts
 
     def inheritLayerNames(self, board):

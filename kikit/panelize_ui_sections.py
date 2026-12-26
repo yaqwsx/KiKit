@@ -406,7 +406,7 @@ TABS_SECTION = {
         "Depth of cutouts into the frame"),
     "patchcorners": SBool(
         typeIn(["fixed", "full", "plugin"]),
-        "Choose if to apply corner patches for the full tabs"
+        "This option has no effect, corners are always patched"
     ),
     "tabfootprints": SFootprintList(
         typeIn(["annotation", "plugin"]),

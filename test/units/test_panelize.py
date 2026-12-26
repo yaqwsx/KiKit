@@ -11,7 +11,8 @@ from kikit.panelize import (
     netClassesDefaultFirst, renameRefs, cropZoneByPolygon, splitZoneByOutlines
 )
 from kikit.substrate import Substrate, linestringToKicad
-from shapely.geometry import LineString, Point, box
+from shapely.affinity import scale, translate
+from shapely.geometry import LineString, Point, Polygon, box
 from shapely.ops import unary_union
 from math import sqrt
 from types import SimpleNamespace
@@ -762,3 +763,105 @@ def test_split_zone_keeps_island_flags():
     flags = {fill[pcbnew.F_Cu]: z.IsIsland(pcbnew.F_Cu, 0)
              for z in splitZoneByOutlines(zone) for fill in fillAreas([z])}
     assert flags == {24: False, 18: True}
+
+
+def buildFullTabsPanel(tmp_path, shape, spacing=0, columns=2, rows=2):
+    """
+    Build full tabs for a grid of boards of the given shape (in mm). Return the
+    panel, the cuts and a function that takes a shape in the coordinates of the
+    source board and returns its copy for every board in the panel.
+    """
+    minx, miny, maxx, maxy = shape.bounds
+    offsets = [(c * fromMm(maxx - minx + spacing), r * fromMm(maxy - miny + spacing))
+        for c in range(columns) for r in range(rows)]
+    def place(geometry):
+        geometry = scale(geometry, fromMm(1), fromMm(1), origin=(0, 0))
+        return [translate(geometry, *o) for o in offsets]
+
+    panel = Panel(str(tmp_path / "panel.kicad_pcb"))
+    for geometry in place(shape):
+        s = Substrate([])
+        s.union(geometry)
+        panel.substrates.append(s)
+        panel.appendSubstrate(geometry)
+    panel.buildPartitionLineFromBB()
+    cuts = panel.buildFullTabs(fromMm(1))
+    return panel, cuts, place
+
+
+@pytest.mark.parametrize("spacing", [0, 2, 5])
+@pytest.mark.parametrize("feature", [
+    box(7, 0, 13, 8),    # Notch in the edge
+    box(9.5, 0, 10.5, 8),# Narrow notch in the edge
+    box(14, 0, 20, 6),   # Notch in the corner
+    box(8, 0, 20, 12),   # L-shaped board
+    box(9.25, 6, 10.75, 14), # Internal slot
+])
+def test_buildFullTabsKeepsBoardFeatures(tmp_path, feature, spacing):
+    panel, _, place = buildFullTabsPanel(
+        tmp_path, box(0, 0, 20, 20).difference(feature), spacing)
+
+    substrate = panel.boardSubstrate.substrates
+    for f in place(feature):
+        assert not substrate.intersects(f.buffer(-fromMm(0.01)))
+
+
+@pytest.mark.parametrize("spacing", [0, 2, 5])
+def test_buildFullTabsFillsGapsBetweenRoundedCorners(tmp_path, spacing):
+    panel, _, _ = buildFullTabsPanel(tmp_path, box(2, 2, 18, 18).buffer(2), spacing)
+
+    assert isinstance(panel.boardSubstrate.substrates, Polygon)
+    assert len(panel.boardSubstrate.substrates.interiors) == 0
+
+
+@pytest.mark.parametrize("feature, cutout", [
+    (box(7, 0, 13, 8), [box(7, -1, 13, 8)]),
+    (box(14, 14, 20, 20), [box(14, 14, 21, 21)]),
+])
+def test_buildFullTabsExtendsPocketsIntoTabs(tmp_path, feature, cutout):
+    # Rounded corners have to be filled even in the presence of pockets
+    shape = box(2, 2, 18, 18).buffer(2).difference(feature)
+    panel, _, place = buildFullTabsPanel(tmp_path, shape, spacing=5, columns=3, rows=3)
+
+    # Check the board in the middle (offsets are column-wise)
+    around = place(box(-2.4, -2.4, 22.4, 22.4))[4]
+    expected = around.difference(unary_union([place(c)[4] for c in cutout]))
+    actual = panel.boardSubstrate.substrates.intersection(around)
+    assert not panel.hasErrors()
+    assert actual.symmetric_difference(expected).area < fromMm(0.1) ** 2
+
+
+@pytest.mark.parametrize("step", [1e-6, 1e-3, 0.02])
+def test_buildFullTabsIgnoresTinyStepsInOutline(tmp_path, step):
+    # The top side right to the pocket is slightly off the bounding box
+    pocket = box(7, 0, 13, 8)
+    shape = box(2, 2, 18, 18).buffer(2).difference(unary_union([pocket, box(13, 0, 20, step)]))
+    panel, _, place = buildFullTabsPanel(tmp_path, shape, spacing=5, columns=3, rows=3)
+
+    around = place(box(-2.4, -2.4, 22.4, 22.4))[4]
+    expected = around.difference(place(box(7, -1, 13, 8))[4])
+    actual = panel.boardSubstrate.substrates.intersection(around)
+    assert not panel.hasErrors()
+    assert actual.symmetric_difference(expected).area < fromMm(0.1) ** 2
+
+
+def test_buildFullTabsCutsWholeTiltedSide(tmp_path):
+    shape = Polygon([(0, 0.4), (100, 0), (100, 20), (0, 20)])
+    panel, cuts, _ = buildFullTabsPanel(tmp_path, shape, spacing=3, columns=1, rows=2)
+
+    assert not panel.hasErrors()
+    assert len(cuts) == 2
+    assert all(cut.length > fromMm(99.9) for cut in cuts)
+
+
+def test_buildFullTabsReportsCurvedSide(tmp_path):
+    # The right side is an arc; the left one is flat
+    shape = box(0, 0, 10, 20).union(Point(10, 10).buffer(10))
+    hole = box(5, 8, 7, 12)
+    panel, cuts, place = buildFullTabsPanel(tmp_path, shape.difference(hole), rows=1)
+
+    assert panel.hasErrors()
+    for h in place(hole):
+        assert panel.boardSubstrate.substrates.intersection(h).area == 0
+    # The cut has to be between the boards, not on the outer side of the panel
+    assert all(abs(x - fromMm(20)) < fromMm(0.01) for cut in cuts for x, _ in cut.coords)

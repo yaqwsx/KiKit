@@ -307,8 +307,14 @@ individual pieces of substrate) as a shapely box.
 buildFullTabs(self, cutoutDepth, patchCorners=True)
 ```
 Make full tabs. This strategy basically cuts the bounding boxes of the
-PCBs. Not suitable for mousebites or PCB that doesn't have a rectangular
-outline. Expects there is a valid partition line.
+PCBs. It is suitable for rectangular PCBs, possibly with rounded corners
+and with pockets on the sides. Pockets are extended by cutoutDepth into
+the tab, so their corners can be milled. Not suitable for mousebites.
+Reports an error for boards with curved sides. Expects there is a valid
+partition line.
+
+The argument patchCorners has no effect; convex corners of the boards
+are always filled.
 
 Return a list of cuts.
 

@@ -285,15 +285,20 @@ Place tabs on the PCB edges based on spacing.
 Create tabs that are full width of the PCB. Suitable for PCBs separated by
 V-Cuts. This mode does not make much sense for mousebites in practice. Note that
 in this mode the cuts do not faithfully copy the PCB outline and, instead, they
-cut the bounding box of the PCB. There are no other options.
+cut the bounding box of the PCB.
+
+Full tabs are suitable for rectangular boards. The boards can have rounded or
+chamfered corners (these are filled with substrate), internal cutouts and open
+pockets on the sides (these stay open). They are not suitable for boards with
+curved sides; KiKit reports an error when there is no flat face to cut along. Use
+tabs of type fixed, spacing or annotation for such boards.
 
 - `cutout`: When your design features open pockets on the side, this parameter
   specifies extra cutout depth in order to ensure that a sharp corner of the
-  pocket can be milled. The default is 1 mm.
-- `patchcorners`: The full tabs are appended to the nearest flat face of the
-  PCB. If the PCB has sharp corners, you want to add patches of substrate to
-  these corners. However, if the PCB has fillet or miter, you don't want to
-  apply the patches.
+  pocket can be milled. The default is 1 mm. Note that the pocket can be extended
+  only into the space between the boards.
+- `patchcorners`: This option has no effect and it is kept only for backward
+  compatibility. Corners of the PCB are always filled.
 
 #### Corner
 
