@@ -12,6 +12,10 @@ jobs:
     strategy:
       matrix:
         kicad-version: [v9, v10, v10-testing]
+        shapely-version: [latest]
+        include:
+          - kicad-version: v9
+            shapely-version: "2.0.3" # The oldest version supported in setup.py
     steps:
       - uses: actions/checkout@v6
       - uses: ./.github/actions/setup-kicad
@@ -27,6 +31,13 @@ jobs:
             openscad bats
           sudo env PYTHONPATH=$PYTHONPATH LD_LIBRARY_PATH=$LD_LIBRARY_PATH \
             python -m pip install --break-system-packages -e .\[dev,present\]
+      - name: Install the oldest supported Shapely
+        if: matrix.shapely-version != 'latest'
+        run: |
+          sudo env PYTHONPATH=$PYTHONPATH LD_LIBRARY_PATH=$LD_LIBRARY_PATH \
+            python -m pip install --break-system-packages \
+            "shapely==${{ matrix.shapely-version }}" "numpy<2"
+          python -c 'import shapely; assert shapely.__version__ == "${{ matrix.shapely-version }}"'
       - run: make test
       - run: sudo env PYTHONPATH=$PYTHONPATH LD_LIBRARY_PATH=$LD_LIBRARY_PATH make package
   build-pcm:
