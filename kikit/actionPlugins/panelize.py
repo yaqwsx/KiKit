@@ -479,29 +479,49 @@ class PanelizeDialog(wx.Dialog):
         self.GetSizer().Layout()
 
     def _setInitialSize(self):
-        """
-        Use the preferred size of the dialog, but do not exceed the usable area
-        (i.e., without taskbars) of the display with the mouse cursor. That's
-        where the user invoked the plugin.
-        """
-        self.Fit()
-        minSize = self.GetSize()
-        size = minSize + wx.Size(0, 2 * (OUTPUT_HEIGHT - MIN_OUTPUT_HEIGHT))
+        # The user invoked the plugin on the display with the mouse cursor
         display = wx.Display.GetFromPoint(wx.GetMousePosition())
+        rect = self._fitToDisplay(display)
+        if wx.Platform == "__WXGTK__":
+            # GTK loses the position when it shows the dialog and it doesn't
+            # know the size of the decorations before that. The activation
+            # comes too early or not at all in some environments, so watch both.
+            self.Bind(wx.EVT_SIZE, self.OnDecorationsKnown)
+            self.Bind(wx.EVT_ACTIVATE, self.OnFirstActivate)
+        else:
+            self.SetPosition(rect.GetPosition())
+
+    def _fitToDisplay(self, display):
+        """
+        Set the preferred size of the dialog, but do not exceed the usable area
+        (i.e., without taskbars) of the display. Return the dialog rectangle
+        centered on the display.
+        """
         area = wx.Display(max(display, 0)).GetClientArea()
+        decorations = self.GetSize() - self.GetClientSize()
+        minSize = self.GetSizer().GetMinSize() + decorations
+        size = minSize + wx.Size(0, 2 * (OUTPUT_HEIGHT - MIN_OUTPUT_HEIGHT))
 
         size.DecTo(area.GetSize())
         minSize.DecTo(size)
         self.SetMinSize(minSize)
-        self.initialRect = wx.Rect(size).CenterIn(area)
-        self.SetSize(self.initialRect)
-        self.Bind(wx.EVT_ACTIVATE, self.OnFirstActivate)
+        self.SetSize(size)
+        return wx.Rect(size).CenterIn(area)
 
     def OnFirstActivate(self, event):
-        # wxGTK forgets the position when it shows the dialog, so set it again
         event.Skip()
         self.Unbind(wx.EVT_ACTIVATE)
-        wx.CallAfter(self.SetSize, self.initialRect)
+        wx.CallAfter(self._adjustToActualDisplay)
+
+    def OnDecorationsKnown(self, event):
+        event.Skip()
+        if self.GetSize() != self.GetClientSize():
+            self.Unbind(wx.EVT_SIZE)
+            wx.CallAfter(self._adjustToActualDisplay)
+
+    def _adjustToActualDisplay(self):
+        rect = self._fitToDisplay(wx.Display.GetFromWindow(self))
+        self.SetPosition(rect.GetPosition())
 
     def OnClose(self, event):
         self.EndModal(0)
