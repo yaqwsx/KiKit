@@ -440,9 +440,9 @@ def polygonToZone(polygon, board):
 
 def cropZoneByPolygon(zone: pcbnew.ZONE, polygon: Polygon) -> None:
     """
-    Modify the zone so it is cropped by the polygon. If the zone is split into
-    multiple zones, return all of them. Handles holes in both the original zone
-    and the cropping polygon.
+    Modify the zone so it is cropped by the polygon. Handles holes in both the
+    original zone and the cropping polygon. If the crop splits the zone, the zone
+    has multiple outlines. Use splitZoneByOutlines before saving such a zone.
     """
     zoneGeom = substrate.shapePolyToShapely(zone.Outline())
     if not zoneGeom.is_valid:
@@ -453,13 +453,146 @@ def cropZoneByPolygon(zone: pcbnew.ZONE, polygon: Polygon) -> None:
     intersection = zoneGeom.intersection(polygon)
 
     zone.Outline().RemoveAllContours()
-    geoms = [intersection] if isinstance(intersection, Polygon) else intersection.geoms
+    # If the zone only touches the polygon, there can be also lines and points
+    geoms = getattr(intersection, "geoms", [intersection])
     for geom in geoms:
-        if not hasattr(geom, "exterior"):
+        if not hasattr(geom, "exterior") or geom.is_empty:
             continue
         zone.Outline().AddOutline(linestringToKicad(geom.exterior))
         for hole in geom.interiors:
             zone.Outline().AddHole(linestringToKicad(hole))
+
+def splitZoneByOutlines(zone: pcbnew.ZONE,
+                        items: Iterable[pcbnew.BOARD_CONNECTED_ITEM]=()) -> List[pcbnew.ZONE]:
+    """
+    Split a zone with multiple outlines into zones with a single outline. KiCAD
+    supports only a single outline per zone - it silently drops the others when
+    saving the board.
+
+    When a piece of a filled zone has no fill, KiCAD removed it as an isolated
+    island. It wouldn't do so for a standalone zone (it never removes all the
+    islands). Therefore, such a piece is dropped in order not to introduce
+    floating copper on refill. The fill can be outdated, so the pieces connected
+    to any of the items (pads, vias, tracks...) are always kept.
+
+    The passed zone is modified in place and it is the first one in the result.
+    If there is nothing left, the result is empty.
+    """
+    outlines = zone.Outline()
+    if outlines.OutlineCount() <= 1:
+        return [zone] if outlines.OutlineCount() == 1 else []
+
+    pieces, geoms = [], []
+    for i in range(outlines.OutlineCount()):
+        if outlines.Outline(i).PointCount() < 3:
+            continue
+        piece = pcbnew.SHAPE_POLY_SET()
+        piece.AddOutline(outlines.Outline(i))
+        for h in range(outlines.HoleCount(i)):
+            piece.AddHole(outlines.Hole(i, h))
+        geom = substrate.shapePolyToShapely(piece)
+        # Rounding errors can produce slivers along the edges of the board
+        if geom.buffer(-fromMm(0.0005)).is_empty:
+            continue
+        pieces.append(piece)
+        geoms.append(geom)
+
+    layers = list(zone.GetLayerSet().Seq())
+    filledLayers = {layer for layer in layers if zone.HasFilledPolysForLayer(layer)
+                    and zone.GetFilledPolysList(layer).OutlineCount() > 0}
+    if zone.GetIslandRemovalMode() == pcbnew.ISLAND_REMOVAL_MODE_NEVER:
+        filledLayers = set() # The missing fill doesn't tell anything
+    items = [x for x in items if zone.GetNetCode() > 0 and x.GetNetCode() == zone.GetNetCode()]
+    kept = []
+    for piece, geom, fill in zip(pieces, geoms, _splitZoneFill(zone, pieces, geoms)):
+        populated = {layer for layer in filledLayers
+                     if layer in fill or _isConnected(geom, layer, items)}
+        if populated or not filledLayers:
+            # The islands can be also removed only from some of the layers
+            pieceLayers = [l for l in layers if l in populated or l not in filledLayers]
+            kept.append((piece, pieceLayers, fill))
+
+    isFilled = zone.IsFilled()
+    zone.UnFill()
+    zones = [zone] + [duplicateZone(zone) for _ in kept[1:]]
+    for z, (piece, pieceLayers, fill) in zip(zones, kept):
+        # KiCAD 10 renames the duplicates, keep the name same for all the pieces
+        z.SetZoneName(zone.GetZoneName())
+        z.Outline().RemoveAllContours()
+        z.Outline().Append(piece)
+        layerSet = pcbnew.LSET()
+        for layer in pieceLayers:
+            layerSet.AddLayer(layer)
+        z.SetLayerSet(layerSet)
+        for layer, (polys, isolated) in fill.items():
+            z.SetFilledPolysList(layer, polys)
+            for i in isolated:
+                z.SetIsIsland(layer, i)
+        z.SetIsFilled(isFilled)
+    return zones[:len(kept)]
+
+def _isConnected(piece: Polygon, layer: int, items: Iterable[pcbnew.BOARD_CONNECTED_ITEM]) -> bool:
+    """
+    Check if any of the items (pads, vias, tracks...) touches the piece
+    """
+    for item in items:
+        if not item.IsOnLayer(layer):
+            continue
+        if isinstance(item, pcbnew.PCB_TRACK) \
+                and not isinstance(item, (pcbnew.PCB_VIA, pcbnew.PCB_ARC)):
+            geom = LineString([(p.x, p.y) for p in (item.GetStart(), item.GetEnd())])
+        else:
+            geom = toPolygon(item.GetBoundingBox())
+        if piece.intersects(geom):
+            return True
+    return False
+
+def _splitZoneFill(zone: pcbnew.ZONE, pieces: List[pcbnew.SHAPE_POLY_SET],
+                   geoms: List[Polygon]) \
+        -> List[Dict[int, Tuple[pcbnew.SHAPE_POLY_SET, List[int]]]]:
+    """
+    Distribute fill of the zone among the pieces of its outline. Returns a
+    dictionary for each piece: layer -> (fill, indices of isolated islands)
+    """
+    # KiCAD rounds the coordinates, so the fill can slightly exceed the piece
+    geoms = [g.buffer(fromMm(0.01)) for g in geoms]
+    for geom in geoms:
+        shapely.prepare(geom)
+    tree = shapely.STRtree(geoms)
+
+    fills: List[Dict[int, Tuple[pcbnew.SHAPE_POLY_SET, List[int]]]] = [{} for _ in pieces]
+    for layer in zone.GetLayerSet().Seq():
+        if not zone.HasFilledPolysForLayer(layer):
+            continue
+        source = zone.GetFilledPolysList(layer)
+        for i in range(source.OutlineCount()):
+            island = pcbnew.SHAPE_POLY_SET()
+            island.AddOutline(source.Outline(i))
+            for h in range(source.HoleCount(i)):
+                island.AddHole(source.Hole(i, h))
+            contour = LineString(substrate.shapeLinechainToList(source.Outline(i)))
+            candidates = tree.query(contour)
+            owner = next((j for j in candidates if geoms[j].covers(contour)), None)
+            if owner is not None:
+                parts = [(owner, island)]
+            else:
+                # The fill doesn't respect the board outline: it is outdated or
+                # it belongs to a different board in the same file
+                parts = []
+                for j in candidates:
+                    part = pcbnew.SHAPE_POLY_SET(island)
+                    part.BooleanIntersection(pieces[j])
+                    part.Fracture()
+                    parts.append((j, part))
+            for j, part in parts:
+                if part.OutlineCount() == 0:
+                    continue
+                polys, isolated = fills[j].setdefault(layer, (pcbnew.SHAPE_POLY_SET(), []))
+                if zone.IsIsland(layer, i):
+                    isolated.extend(range(polys.OutlineCount(),
+                                          polys.OutlineCount() + part.OutlineCount()))
+                polys.Append(part)
+    return fills
 
 def buildTabs(panel: "Panel", substrate: Substrate,
               partitionLines: Union[GeometryCollection, LineString],
@@ -1268,6 +1401,13 @@ class Panel:
         def yieldMapping(old: str, new: str) -> None:
             nonlocal itemMapping
             itemMapping[old] = new
+        # A cropped zone can be split into multiple ones
+        zonePieces: Dict[str, List[Tuple[Polygon, str]]] = {}
+        def mapItem(old: str, position: pcbnew.VECTOR2I) -> str:
+            if old in zonePieces:
+                return min(zonePieces[old],
+                           key=lambda x: x[0].distance(Point(position.x, position.y)))[1]
+            return itemMapping[old]
 
         edges = []
         annotations = []
@@ -1335,19 +1475,26 @@ class Panel:
             raise substrate.PositionError(f"{filename}: {e.origMessage}", point)
         for drawing in otherDrawings:
             appendItem(self.board, drawing, yieldMapping)
+        connectedItems = [*tracks, *chain(*[f.Pads() for f in footprints]),
+                          *[d for d in otherDrawings if isinstance(d, pcbnew.BOARD_CONNECTED_ITEM)]]
         for zone in zones:
             zone.Rotate(originPoint, rotationAngle)
             zone.Move(translation)
+            oldId = zone.m_Uuid.AsString()
             cropZoneByPolygon(zone, s.exterior())
-            appendItem(self.board, zone, yieldMapping)
+            for piece in splitZoneByOutlines(zone, connectedItems):
+                appendItem(self.board, piece, yieldMapping)
+                zonePieces.setdefault(oldId, []).append(
+                    (substrate.shapePolyToShapely(piece.Outline()),
+                     itemMapping[piece.m_Uuid.AsString()]))
 
         try:
             exclusions = readBoardDrcExclusions(board)
             for drcE in exclusions:
                 try:
-                    newObjects = [resolveItem(self.board, pcbnew.KIID(itemMapping[x.m_Uuid.AsString()])) for x in drcE.objects]
-                    assert all(x is not None for x in newObjects)
                     newPosition = doTransformation(drcE.position, rotationAngle, originPoint, translation)
+                    newObjects = [resolveItem(self.board, pcbnew.KIID(mapItem(x.m_Uuid.AsString(), newPosition))) for x in drcE.objects]
+                    assert all(x is not None for x in newObjects)
                     self.drcExclusions.append(DrcExclusion(
                         drcE.type,
                         newPosition,
