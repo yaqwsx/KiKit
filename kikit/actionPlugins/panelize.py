@@ -20,6 +20,12 @@ PREVIEW_NOTICE = "PREVIEW ONLY."
 
 PLATFORMS = ["Linux/MacOS", "Windows"]
 
+# Size of the dialog columns and the preferred and the minimal height of the
+# text fields with the output. The fields shrink if the display is too small.
+COLUMN_WIDTH = 500
+OUTPUT_HEIGHT = 400
+MIN_OUTPUT_HEIGHT = 80
+
 def replaceExt(file, ext):
     return os.path.splitext(file)[0] + ext
 
@@ -275,7 +281,7 @@ class SectionGui():
         self.parent = parent
         self.container = wx.CollapsiblePane(
             parent, wx.ID_ANY, name, wx.DefaultPosition, wx.DefaultSize,
-            wx.CP_DEFAULT_STYLE)
+            wx.CP_DEFAULT_STYLE | wx.CP_NO_TLW_RESIZE)
         self.container.Collapse(False)
 
         self.container.Bind(wx.EVT_COLLAPSIBLEPANE_CHANGED, onResize)
@@ -335,7 +341,7 @@ class PanelizeDialog(wx.Dialog):
     def __init__(self, parent=None, board=None, preset=None):
         wx.Dialog.__init__(
             self, parent, title=f'Panelize a board  (version {kikit.__version__})',
-            style=wx.DEFAULT_DIALOG_STYLE)
+            style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER)
         self.Bind(wx.EVT_CLOSE, self.OnClose, id=self.GetId())
 
         self.board = board
@@ -346,14 +352,9 @@ class PanelizeDialog(wx.Dialog):
 
         middleSizer = wx.BoxSizer(wx.HORIZONTAL)
 
-        maxDisplayArea = wx.Display().GetClientArea()
-        self.maxDialogSize = wx.Size(
-            min(500, maxDisplayArea.Width),
-            min(800, maxDisplayArea.Height - 200))
-
         self.scrollWindow = wx.ScrolledWindow(
             self, wx.ID_ANY, wx.DefaultPosition, wx.DefaultSize, wx.VSCROLL)
-        self.scrollWindow.SetSizeHints(self.maxDialogSize, wx.Size(self.maxDialogSize.width, -1))
+        self.scrollWindow.SetMinSize(wx.Size(COLUMN_WIDTH, 2 * MIN_OUTPUT_HEIGHT))
         self.scrollWindow.SetScrollRate(5, 5)
         self._buildSections(self.scrollWindow)
         middleSizer.Add(self.scrollWindow, 0, wx.EXPAND | wx.ALL, 5)
@@ -368,6 +369,7 @@ class PanelizeDialog(wx.Dialog):
         self.buildOutputSections()
         self.showOnlyRelevantFields()
         self.OnResize()
+        self._setInitialSize()
 
         if os.name != "nt":
             self.SetBackgroundColour( wx.SystemSettings.GetColour(wx.SYS_COLOUR_BACKGROUND))
@@ -392,14 +394,11 @@ class PanelizeDialog(wx.Dialog):
         self.kikitCmdWidget = wx.TextCtrl(
             self, wx.ID_ANY, "KiKit Command", wx.DefaultPosition, wx.DefaultSize,
             wx.TE_MULTILINE | wx.TE_READONLY)
-        self.kikitCmdWidget.SetSizeHints(
-            wx.Size(self.maxDialogSize.width,
-                    self.maxDialogSize.height // 2),
-            wx.Size(self.maxDialogSize.width, -1))
+        self.kikitCmdWidget.SetMinSize(wx.Size(COLUMN_WIDTH, MIN_OUTPUT_HEIGHT))
         cmdFont = self.kikitCmdWidget.GetFont()
         cmdFont.SetFamily(wx.FONTFAMILY_TELETYPE)
         self.kikitCmdWidget.SetFont(cmdFont)
-        internalSizer.Add(self.kikitCmdWidget, 0, wx.EXPAND | wx.ALL, 2)
+        internalSizer.Add(self.kikitCmdWidget, 1, wx.EXPAND | wx.ALL, 2)
 
         jsonLabel = wx.StaticText(self, label="KiKit JSON preset (contains only changed keys):",
                                   size=wx.DefaultSize, style=wx.ALIGN_LEFT)
@@ -408,14 +407,11 @@ class PanelizeDialog(wx.Dialog):
         self.kikitJsonWidget = wx.TextCtrl(
             self, wx.ID_ANY, "KiKit JSON", wx.DefaultPosition, wx.DefaultSize,
             wx.TE_MULTILINE | wx.TE_READONLY)
-        self.kikitJsonWidget.SetSizeHints(
-            wx.Size(self.maxDialogSize.width,
-                    self.maxDialogSize.height // 2),
-            wx.Size(self.maxDialogSize.width, -1))
+        self.kikitJsonWidget.SetMinSize(wx.Size(COLUMN_WIDTH, MIN_OUTPUT_HEIGHT))
         cmdFont = self.kikitJsonWidget.GetFont()
         cmdFont.SetFamily(wx.FONTFAMILY_TELETYPE)
         self.kikitJsonWidget.SetFont(cmdFont)
-        internalSizer.Add(self.kikitJsonWidget, 0, wx.EXPAND | wx.ALL, 2)
+        internalSizer.Add(self.kikitJsonWidget, 1, wx.EXPAND | wx.ALL, 2)
 
         ieButtonsSizer = wx.BoxSizer(wx.HORIZONTAL)
         ieButtonsSizer.Add((0, 0), 1, wx.EXPAND, 5)
@@ -438,9 +434,9 @@ class PanelizeDialog(wx.Dialog):
         ieButtonsSizer.Add(self.exportButton, 0, wx.ALL, 5)
         self.exportButton.Bind(wx.EVT_BUTTON, self.onExport)
 
-        internalSizer.Add(ieButtonsSizer, 1, wx.EXPAND, 5)
+        internalSizer.Add(ieButtonsSizer, 0, wx.EXPAND, 5)
 
-        sizer.Add(internalSizer, 0, wx.EXPAND | wx.ALL, 2)
+        sizer.Add(internalSizer, 1, wx.EXPAND | wx.ALL, 2)
 
     def _buildSections(self, parentWindow):
         sectionsSizer = wx.BoxSizer(wx.VERTICAL)
@@ -478,11 +474,34 @@ class PanelizeDialog(wx.Dialog):
                         wx.LEFT | wx.RIGHT | wx.BOTTOM, 10)
 
     def OnResize(self):
-        self.scrollWindow.GetSizer().Layout()
-        self.scrollWindow.Fit()
+        # Only the content of the scrolled area changes, the dialog keeps its size
         self.scrollWindow.FitInside()
         self.GetSizer().Layout()
+
+    def _setInitialSize(self):
+        """
+        Use the preferred size of the dialog, but do not exceed the usable area
+        (i.e., without taskbars) of the display with the mouse cursor. That's
+        where the user invoked the plugin.
+        """
         self.Fit()
+        minSize = self.GetSize()
+        size = minSize + wx.Size(0, 2 * (OUTPUT_HEIGHT - MIN_OUTPUT_HEIGHT))
+        display = wx.Display.GetFromPoint(wx.GetMousePosition())
+        area = wx.Display(max(display, 0)).GetClientArea()
+
+        size.DecTo(area.GetSize())
+        minSize.DecTo(size)
+        self.SetMinSize(minSize)
+        self.initialRect = wx.Rect(size).CenterIn(area)
+        self.SetSize(self.initialRect)
+        self.Bind(wx.EVT_ACTIVATE, self.OnFirstActivate)
+
+    def OnFirstActivate(self, event):
+        # wxGTK forgets the position when it shows the dialog, so set it again
+        event.Skip()
+        self.Unbind(wx.EVT_ACTIVATE)
+        wx.CallAfter(self.SetSize, self.initialRect)
 
     def OnClose(self, event):
         self.EndModal(0)
