@@ -13,6 +13,17 @@ environment as KiKit, e.g., via `pip install "kikit[present]"`. PcbDraw is
 required even when you don't present any boards as it also renders the page
 template.
 
+The boards are drawn by PcbDraw. Choose the look via `--renderer`:
+
+- `plot` (default) makes a stylized 2D drawing. It shows V-cuts from the layer
+  `Cmts.User`. It requires Inkscape or, on Linux and macOS, librsvg.
+- `render` makes a 3D render via `kicad-cli`, so it doesn't need Inkscape. It
+  shows the layers selected in the plot settings of the board; therefore, V-cuts
+  are usually not visible. Components without an available 3D model are silently
+  left out, so make sure you have the KiCAD 3D model libraries installed. Note
+  that PcbDraw 1.5.0 can crop boards with a dark soldermask too much on KiCAD 9
+  and that it ignores the soldermask color on KiCAD 10.
+
 ## Template name/path resolution
 
 The template argument is either a name of a built-it template or a path to a
