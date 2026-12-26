@@ -195,7 +195,9 @@ def netClassesDefaultFirst(netClasses: Iterable[Any]) -> List[Any]:
 
 def reloadProject(projectPath: str) -> None:
     unloadProject(projectPath)
-    pcbnew.GetSettingsManager().LoadProject(str(Path(projectPath).resolve()))
+    # Do not make the project active. KiCAD unloads the active project first,
+    # which is the project of the opened board when we run from pcbnew.
+    pcbnew.GetSettingsManager().LoadProject(str(Path(projectPath).resolve()), False)
 
 def unloadProject(projectPath: str) -> None:
     """
@@ -736,6 +738,10 @@ class Panel:
         for edge in boardsEdges:
             self.board.Remove(edge)
 
+        # The boards keep a pointer to their project, so they have to be detached
+        # from it before it is unloaded.
+        self.board.ClearProject()
+
         # Handle zone refilling in a separate board
         reloadProject(self.getProFilepath())
         fillBoard = pcbnew.LoadBoard(self.filename)
@@ -764,6 +770,7 @@ class Panel:
             fillerTool.Fill(zonesToRefill)
 
         fillBoard.Save(self.filename)
+        fillBoard.ClearProject()
 
         # There are some properties of the board inaccessible from the Python
         # API. Let's modify the project files directly. Note that this has to be
