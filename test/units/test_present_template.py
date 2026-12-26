@@ -4,6 +4,7 @@ import sys
 import pytest
 
 import kikit
+from kikit import present
 from kikit.present import importTemplateRenderer
 
 _DEFAULT_TEMPLATE = os.path.join(
@@ -90,3 +91,22 @@ def test_missing_or_old_pcbdraw_is_reported(monkeypatch, missing):
         monkeypatch.delitem(sys.modules, "pcbdraw.html_template", raising=False)
     with pytest.raises(RuntimeError, match="PcbDraw 1.5.0 or newer"):
         importTemplateRenderer()
+
+
+@pytest.mark.parametrize("renderer", ["plot", "render"])
+def test_board_is_drawn_by_pcbdraw_of_current_interpreter(monkeypatch, renderer):
+    calls = []
+    monkeypatch.setattr(present.subprocess, "check_call",
+        lambda cmd, env: calls.append((cmd, env)))
+    monkeypatch.setattr(present, "findKicadCli", lambda: "/found/kicad-cli")
+    monkeypatch.delenv("KICAD_CLI", raising=False)
+
+    present.drawBoard("in.kicad_pcb", "out.png", "back", renderer)
+    monkeypatch.setenv("KICAD_CLI", "/users/kicad-cli")
+    present.drawBoard("in.kicad_pcb", "out.png", "back", renderer)
+
+    cmd, env = calls[0]
+    assert cmd[:4] == [sys.executable, "-m", "pcbdraw.ui", renderer]
+    assert cmd[-3:] == ["--side=back", "in.kicad_pcb", "out.png"]
+    assert env["KICAD_CLI"] == "/found/kicad-cli"
+    assert calls[1][1]["KICAD_CLI"] == "/users/kicad-cli"

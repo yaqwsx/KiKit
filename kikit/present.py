@@ -10,6 +10,26 @@ import tempfile
 import markdown2
 from datetime import datetime
 from kikit import export
+from kikit.kicad_cli import findKicadCli
+
+# PcbDraw commands that can be used to draw the boards
+RENDERERS = {
+    "plot": ["plot", "--vcuts=Cmts.User", "--silent"],
+    "render": ["render", "--renderer=normal", "--transparent"]
+}
+
+def drawBoard(source, output, side, renderer):
+    """
+    Draw one side of the board into an image via PcbDraw. PcbDraw is invoked by
+    the current interpreter, so we use the same installation the template
+    renderer comes from, no matter what is in PATH.
+    """
+    env = os.environ.copy()
+    # PcbDraw knows fewer locations of kicad-cli than we do
+    if not env.get("KICAD_CLI"):
+        env["KICAD_CLI"] = findKicadCli()
+    subprocess.check_call([sys.executable, "-m", "pcbdraw.ui",
+        *RENDERERS[renderer], f"--side={side}", source, output], env=env)
 
 def resolveTemplatePath(path):
     """
@@ -94,15 +114,11 @@ class Template:
             "source": boardfile
         })
 
-    def _renderBoards(self, outputDirectory):
+    def _renderBoards(self, outputDirectory, renderer):
         """
         Convert all boards to images and gerber exports. Enrich self.boards
         with paths of generated files
         """
-        pcbdraw = shutil.which("pcbdraw")
-        if not pcbdraw:
-            raise RuntimeError("PcbDraw needs to be installed in order to render boards")
-
         dirPrefix = "boards"
         boardDir = os.path.join(outputDirectory, dirPrefix)
         Path(boardDir).mkdir(parents=True, exist_ok=True)
@@ -113,10 +129,9 @@ class Template:
             boardDesc["gerbers"] = os.path.join(dirPrefix, boardName + "-gerbers.zip")
             boardDesc["file"] = os.path.join(dirPrefix, boardName + ".kicad_pcb")
 
-            subprocess.check_call([pcbdraw, "plot", "--vcuts=Cmts.User", "--silent", "--side=front", boardDesc["source"],
-                os.path.join(outputDirectory, boardDesc["front"])])
-            subprocess.check_call([pcbdraw, "plot", "--vcuts=Cmts.User", "--silent", "--side=back", boardDesc["source"],
-                os.path.join(outputDirectory, boardDesc["back"])])
+            for side in ["front", "back"]:
+                drawBoard(boardDesc["source"],
+                    os.path.join(outputDirectory, boardDesc[side]), side, renderer)
 
             tmp = tempfile.mkdtemp()
             export.gerberImpl(boardDesc["source"], tmp)
@@ -125,9 +140,9 @@ class Template:
 
             shutil.copy(boardDesc["source"], os.path.join(outputDirectory, boardDesc["file"]))
 
-    def render(self, outputDirectory):
+    def render(self, outputDirectory, renderer="plot"):
         self._copyResources(outputDirectory)
-        self._renderBoards(outputDirectory)
+        self._renderBoards(outputDirectory, renderer)
         self._renderPage(outputDirectory)
 
     def gitRevision(self):
@@ -191,7 +206,8 @@ class HtmlTemplate(Template):
         with open(os.path.join(outputDirectory, "index.html"),"w", encoding="utf-8") as outFile:
             outFile.write(content)
 
-def boardpage(outdir, description, board, resource, template, repository, name):
+def boardpage(outdir, description, board, resource, template, repository, name,
+              renderer="plot"):
     try:
         Path(outdir).mkdir(parents=True, exist_ok=True)
         template = readTemplate(template)
@@ -202,7 +218,7 @@ def boardpage(outdir, description, board, resource, template, repository, name):
             template.addResource(r)
         for name, comment, file in board:
             template.addBoard(name, comment, file)
-        template.render(outdir)
+        template.render(outdir, renderer)
     except Exception as e:
         sys.stderr.write("An error occurred: " + str(e) + "\n")
         sys.exit(1)
