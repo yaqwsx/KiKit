@@ -216,7 +216,6 @@ def runImpl(board, useMm, ignoreExcluded, strict, level, yieldViolation):
     for k, v in report.items():
         if len(v) == 0:
             continue
-        failed = False
         failedCases = []
         for x in v:
             thisFailed = False
