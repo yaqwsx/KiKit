@@ -885,3 +885,33 @@ def test_buildFullTabsReportsCurvedSide(tmp_path):
         assert panel.boardSubstrate.substrates.intersection(h).area == 0
     # The cut has to be between the boards, not on the outer side of the panel
     assert all(abs(x - fromMm(20)) < fromMm(0.01) for cut in cuts for x, _ in cut.coords)
+
+
+@pytest.mark.parametrize("post", ["millradius: 0.5mm", "millradius: 1mm", "millradiusouter: 1mm"])
+@pytest.mark.parametrize("arcs", ["false", "true"])
+@pytest.mark.parametrize("tabs, cuts, framing, maxShapes", [
+    ("full", "vcuts", "railstb; width: 5mm", (4, 4)),
+    ("fixed; width: 3mm", "mousebites", "frame; width: 5mm; space: 3mm", (5000, 200)),
+])
+def test_millFilletsProduceValidOutline(tmp_path, monkeypatch, post, arcs, tabs, cuts, framing, maxShapes):
+    from click.testing import CliRunner
+    from collections import Counter
+    from math import dist
+    from kikit.ui import cli
+
+    source = Path(__file__).parents[1] / "resources" / "conn.kicad_pcb"
+    output = tmp_path / "panel.kicad_pcb"
+    monkeypatch.setattr("kikit.common.fakeKiCADGui", lambda: None)
+    result = CliRunner().invoke(cli, [
+        "panelize", "--layout", "grid; rows: 2; cols: 2; space: 2mm",
+        "--tabs", tabs, "--cuts", cuts, "--framing", framing,
+        "--post", f"{post}; reconstructarcs: {arcs}", str(source), str(output)
+    ])
+    assert result.exit_code == 0, result.output
+    panel = pcbnew.LoadBoard(str(output))
+    edges = [e for e in panel.GetDrawings() if e.GetLayer() == pcbnew.Edge_Cuts]
+    assert len(edges) <= maxShapes[arcs == "true"]
+    endpoints = Counter(tuple(p) for e in edges for p in [e.GetStart(), e.GetEnd()])
+    assert set(endpoints.values()) == {2}
+    # KiCAD DRC reports shorter segments as an invalid outline
+    assert min(dist(e.GetStart(), e.GetEnd()) for e in edges) >= fromMm(0.001)

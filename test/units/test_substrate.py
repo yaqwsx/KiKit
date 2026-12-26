@@ -523,3 +523,101 @@ def test_partitionLinesTouchOuterEdges():
     assert boxes[0][1] == 0
     assert boxes[0][3] < fromMm(10)
     assert boxes[2][3] == fromMm(30)
+
+
+def outlineEdgeLengths(geometry):
+    return np.concatenate([
+        np.linalg.norm(np.diff(np.array(ring.coords), axis=0), axis=1)
+        for polygon in listGeometries(geometry)
+        for ring in [polygon.exterior, *polygon.interiors]])
+
+
+@pytest.mark.parametrize("radius", [0.05, 0.5, 1, 3])
+def test_millFilletsKeepOutlineWithoutInnerCorners(radius):
+    from shapely.geometry import box
+    angles = np.linspace(0, 2 * np.pi, 1001)[:-1]
+    circle = fromMm(5) * np.column_stack((np.cos(angles), np.sin(angles)))
+    for geometry in [
+        box(0, 0, fromMm(20), fromMm(10)),
+        Polygon(circle),
+        # The hole is larger than the mill, so it can be milled as is
+        box(-fromMm(10), -fromMm(10), fromMm(10), fromMm(10)).difference(Polygon(circle)),
+    ]:
+        substrate = Substrate([])
+        substrate.union(geometry)
+        substrate.orient()
+        original = substrate.substrates
+        substrate.millFillets(fromMm(radius))
+        substrate.orient()
+        assert substrate.substrates.equals(original)
+
+
+@pytest.mark.parametrize("radius", [0.05, 0.5, 1, 2])
+@pytest.mark.parametrize("angle", [0, 13, 45])
+def test_millFilletsInInnerCorner(radius, angle):
+    from shapely.affinity import rotate
+    from shapely.geometry import box
+    size = fromMm(10)
+    substrate = Substrate([])
+    substrate.union(rotate(Polygon(
+        [(0, 0), (-size, 0), (-size, -size), (size, -size), (size, size), (0, size)]),
+        angle, origin=(0, 0)))
+    substrate.orient()
+    original = substrate.substrates
+    substrate.millFillets(fromMm(radius))
+
+    # Only the corner changes
+    corner = Point(0, 0).buffer(fromMm(1.5 * radius))
+    changed = shapely.symmetric_difference(substrate.substrates, original, grid_size=1)
+    assert changed.difference(corner).buffer(-GEOMETRY_EPSILON / 2).is_empty
+    added = substrate.substrates.area - original.area
+    assert added == pytest.approx((1 - np.pi / 4) * fromMm(radius) ** 2, rel=0.05)
+
+    lines = substrate.serialize(reconstructArcs=False)
+    assert len(extractRings(lines)) == 1
+    assert all(math.dist(s.GetStart(), s.GetEnd()) >= fromMm(0.001) for s in lines)
+    if radius < 0.25:
+        return # Such small arcs are not reconstructed
+    shapes = substrate.serialize(reconstructArcs=True)
+    arcs = [s for s in shapes if s.GetShape() == STROKE_T.S_ARC]
+    assert len(shapes) == 7
+    assert len(arcs) == 1
+    # The simulated mill is 1 um smaller in order not to close narrow slots
+    assert abs(arcs[0].GetRadius() - fromMm(radius)) <= fromMm(0.0015)
+
+
+@pytest.mark.parametrize("width, closed", [(0.8, True), (1.9, True), (2, False), (3, False)])
+def test_millFilletsInSlot(width, closed):
+    from shapely.geometry import box
+    substrate = Substrate([])
+    substrate.union(box(0, 0, fromMm(20), fromMm(20)).difference(
+        box(fromMm(10 - width / 2), fromMm(8), fromMm(10 + width / 2), fromMm(20))))
+    substrate.millFillets(fromMm(1))
+    substrate.orient()
+    assert substrate.substrates.is_valid
+    assert substrate.substrates.contains(Point(fromMm(10), fromMm(15))) == closed
+    assert min(outlineEdgeLengths(substrate.substrates)) >= fromMm(0.001)
+
+
+@pytest.mark.parametrize("radius", [0.5, 1])
+@pytest.mark.parametrize("angle", np.arange(0, 360, 45))
+def test_millFilletsOnCurvedBoard(radius, angle):
+    theta = np.linspace(0, 2 * np.pi, 2049)[:-1]
+    modulated = fromMm(10) + fromMm(2) * np.sin(5 * theta)
+    substrate = Substrate([])
+    substrate.union(Polygon(np.column_stack((modulated * np.cos(theta), modulated * np.sin(theta)))))
+    direction = np.array([np.cos(np.deg2rad(angle)), np.sin(np.deg2rad(angle))])
+    tab, _ = substrate.tab(direction * fromMm(17), -direction, fromMm(3))
+    substrate.union(tab)
+    substrate.orient()
+    original = substrate.substrates
+    substrate.millFillets(fromMm(radius))
+    substrate.orient()
+    result = substrate.substrates
+    assert result.is_valid
+    assert min(outlineEdgeLengths(result)) >= fromMm(0.001)
+    assert len(outlineEdgeLengths(result)) < len(outlineEdgeLengths(original)) + 150
+    # The outline moves only in the corners at the tab
+    changed = shapely.symmetric_difference(result, original, grid_size=1)
+    assert changed.difference(tab.buffer(fromMm(2 * radius))).buffer(-GEOMETRY_EPSILON / 2).is_empty
+    assert len(extractRings(substrate.serialize(reconstructArcs=True))) == 1

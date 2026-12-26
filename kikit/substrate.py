@@ -700,6 +700,27 @@ def linestringToKicad(linestring):
         lineChain.Append(int(c[0]), int(c[1]))
     return lineChain
 
+def dropShortEdges(coords, preserved, minLength):
+    """
+    Given coordinates of a closed ring, drop vertices to get rid of the edges
+    shorter than minLength. KiCAD reports such edges as an invalid outline. The
+    edges between two preserved vertices are kept.
+    """
+    points = [tuple(p) for p in coords[:-1]]
+    i = 0
+    while i < len(points) and len(points) > 4:
+        a, b = points[i], points[(i + 1) % len(points)]
+        if math.dist(a, b) >= minLength or (a in preserved and b in preserved):
+            i += 1
+            continue
+        # Drop the vertex that changes the shape less
+        before, after = points[i - 1], points[(i + 2) % len(points)]
+        dropA = Point(a).distance(LineString([before, b]))
+        dropB = Point(b).distance(LineString([a, after]))
+        points.pop(i if dropA < dropB else (i + 1) % len(points))
+        i = max(i - 1, 0)
+    return points
+
 class Substrate:
     """
     Represents (possibly multiple) PCB substrates reconstructed from a list of
@@ -1341,14 +1362,45 @@ class Substrate:
         given radius.
         """
         EPS = 1000 # This number is intentionally near KiCAD's resolution of 1nm to not enclose narrow slots, but to preserve radius
-        RES = 32
-        if millRadius < EPS:
+        if millRadius <= EPS:
             return
         self.orient()
-        self.substrates = self.substrates.buffer(millRadius - EPS, resolution=RES) \
-                              .buffer(-millRadius, resolution=RES) \
-                              .buffer(EPS, resolution=RES)
+        step = 2 * np.arccos(max(-1, 1 - ARC_CHORD_ERROR / millRadius))
+        resolution = max(8, int(np.ceil(np.pi / 2 / step)))
+        # The corners have to stay sharp in the last step. Rounding them by EPS
+        # yields edges so short that KiCAD considers the outline invalid.
+        milled = self.substrates.buffer(millRadius - EPS, quad_segs=resolution) \
+                                .buffer(-millRadius, quad_segs=resolution) \
+                                .buffer(EPS, join_style="mitre")
 
+        # Offsetting back and forth disturbs also the outline the mill does not
+        # change. Therefore, take only the material left in the corners and keep
+        # the rest of the outline intact. The leftovers in between the chords of
+        # approximated concave arcs are not corners.
+        source = MultiPolygon([g for g in listGeometries(self.substrates) if isinstance(g, Polygon)])
+        # The overlap prevents nanometre gaps along the rounded shared edges.
+        leftovers = [g.buffer(2, join_style="mitre")
+                     for g in listGeometries(shapely.difference(milled, source, grid_size=1))
+                     if not g.buffer(-ARC_CHORD_ERROR).is_empty]
+        if not leftovers:
+            return
+        merged = shapely.union_all([source, *leftovers], grid_size=1)
+        original = set(map(tuple, shapely.get_coordinates(source)))
+        def cleanRing(ring):
+            return dropShortEdges(ring.coords, original, EPS)
+        def isGap(ring):
+            # Rounding can leave a tiny gap between the leftover and the outline
+            return Polygon(ring).buffer(-EPS / 2).is_empty and not original.issuperset(ring.coords)
+        # Cleaning can make the pieces touch and union then introduces new vertices
+        for _ in range(3):
+            cleaned = shapely.union_all([
+                Polygon(cleanRing(g.exterior), [cleanRing(i) for i in g.interiors if not isGap(i)])
+                for g in listGeometries(merged) if isinstance(g, Polygon)], grid_size=1)
+            if cleaned.equals(merged):
+                break
+            merged = cleaned
+        self.substrates = merged
+        self.oriented = False
 
     def removeIslands(self):
         """
