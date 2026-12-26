@@ -35,6 +35,7 @@ def addRoundedCorner(board, center, start, end, thickness):
 
     startVector = start - center
     endVector = end - center
+    # Do not use np.cross: with NumPy < 2 on Windows, it overflows 32-bit integers
     if startVector[0] * endVector[1] - startVector[1] * endVector[0] > 0:
         corner.SetArcAngleAndEnd(fromDegrees(90), True)
     else:
