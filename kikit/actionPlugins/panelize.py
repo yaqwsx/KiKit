@@ -54,7 +54,6 @@ def transplateBoard(source, target, update=lambda x: None):
     RENDER_MSG = "Rendering the new board in UI"
 
     target.ClearProject()
-    target.DeleteAllFootprints()
 
     items = chain(
         list(target.GetDrawings()),

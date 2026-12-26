@@ -98,6 +98,37 @@ def test_saveLeavesNoProjectLockFile(tmp_path):
     assert list(tmp_path.glob("*.lck")) == []
 
 
+def test_saveKeepsActiveProjectLoaded(tmp_path):
+    activeProject = tmp_path / "active.kicad_pro"
+    activeProject.write_text("{}")
+    settingsManager = pcbnew.GetSettingsManager()
+    settingsManager.LoadProject(str(activeProject))
+
+    panel = Panel(str(tmp_path / "panel.kicad_pcb"))
+    panel.appendSubstrate(box(0, 0, fromMm(20), fromMm(20)))
+    panel.save()
+
+    project = settingsManager.GetProject(str(activeProject))
+    assert project is not None
+    settingsManager.UnloadProject(project, False)
+
+
+def test_saveTwice(tmp_path):
+    panel = Panel(str(tmp_path / "panel.kicad_pcb"))
+    panel.appendBoard(Path(__file__).parents[1] / "resources/conn.kicad_pcb",
+                      pcbnew.VECTOR2I(fromMm(50), fromMm(50)))
+
+    results = []
+    for _ in range(2):
+        panel.save()
+        board = pcbnew.LoadBoard(panel.filename)
+        project = json.loads(Path(panel.getProFilepath()).read_text())
+        results.append((len(board.GetDrawings()), len(board.GetFootprints()),
+                        len(board.GetTracks()), project["net_settings"],
+                        project["board"]["design_settings"]))
+    assert results[0] == results[1]
+
+
 @pytest.mark.skipif(not hasattr(pcbnew.BOARD, "AddVariant"), reason="requires KiCad 10")
 @pytest.mark.parametrize("inherit_drc", [True, False])
 def test_panel_preserves_variants(tmp_path, inherit_drc):
