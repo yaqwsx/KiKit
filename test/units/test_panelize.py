@@ -895,6 +895,40 @@ def test_buildFullTabsExtendsPocketsIntoFraming(tmp_path, framing, space):
     assert actual.symmetric_difference(expected).area < fromMm(0.1) ** 2
 
 
+def test_buildFullTabsKeepsUserMaterialInPockets(tmp_path):
+    board = box(0, 0, 20, 20).difference(box(0, 5, 3, 15))
+    panel = Panel(str(tmp_path / "panel.kicad_pcb"))
+    for offset in (0, 30):
+        s = Substrate([])
+        s.union(scale(translate(board, offset), fromMm(1), fromMm(1), origin=(0, 0)))
+        panel.substrates.append(s)
+        panel.appendSubstrate(s.substrates)
+    panel.buildPartitionLineFromBB()
+    panel.renderBackbone(fromMm(4), 0, False, False)
+    bridge = scale(box(28, 9, 33.5, 11), fromMm(1), fromMm(1), origin=(0, 0))
+    panel.appendSubstrate(bridge)
+    panel.buildFullTabs(fromMm(1))
+
+    assert bridge.difference(panel.boardSubstrate.substrates).area < fromMm(0.01) ** 2
+
+
+@pytest.mark.parametrize("tabs", ["full", "fixed"])
+@pytest.mark.parametrize("framing", ["frame", "tightframe", "railstb", "railslr"])
+def test_framingWithZeroWidth(tmp_path, framing, tabs):
+    panel = Panel(str(tmp_path / "panel.kicad_pcb"))
+    s = Substrate([])
+    s.union(box(0, 0, fromMm(20), fromMm(20)))
+    panel.substrates.append(s)
+    panel.appendSubstrate(s.substrates)
+    preset = obtainPreset([], framing={"type": framing, "space": "3mm", "width": "0mm"},
+        tabs={"type": tabs})
+    dummy = dummyFramingSubstrate(panel.substrates, preset)
+    panel.buildPartitionLineFromBB(dummy)
+    buildTabs(preset, panel, panel.substrates, dummy)
+    buildFraming(preset, panel)
+    assert panel.boardSubstrate.substrates.is_valid
+
+
 def test_buildFullTabsCutsWholeTiltedSide(tmp_path):
     shape = Polygon([(0, 0.4), (100, 0), (100, 20), (0, 20)])
     panel, cuts, _ = buildFullTabsPanel(tmp_path, shape, spacing=3, columns=1, rows=2)

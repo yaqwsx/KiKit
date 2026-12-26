@@ -1772,7 +1772,10 @@ class Panel:
         Append a piece of framing. When there isn't enough space between the
         framing and the boards, cutouts of the full tabs reach into it.
         """
-        self.appendSubstrate(polygon.difference(self.fullTabCutouts))
+        # Framing with zero width is an invalid polygon, avoid operations on it
+        if polygon.is_valid and not self.fullTabCutouts.is_empty:
+            polygon = polygon.difference(self.fullTabCutouts)
+        self.appendSubstrate(polygon)
 
     def makeFrame(self, widthH: KiLength, widthV: KiLength, hspace: KiLength,
                   vspace: KiLength, minWidth: KiLength = 0, minHeight: KiLength = 0,
@@ -1862,13 +1865,15 @@ class Panel:
 
         maxHeight - if the panel doesn't meet this height, error is set
         """
+        # The slot is milled also around the pockets, there is no need for cutouts
+        cutouts, self.fullTabCutouts = self.fullTabCutouts, Polygon()
         self.makeFrame(widthH, widthV, hspace, vspace, minWidth, minHeight, maxWidth, maxHeight)
+        self.fullTabCutouts = cutouts
         boardSlot = GeometryCollection()
         for s in self.substrates:
             boardSlot = boardSlot.union(s.exterior())
         boardSlot = boardSlot.buffer(slotwidth, join_style="mitre")
         frameBody = box(*self.boardSubstrate.bounds()).difference(boardSlot)
-        # The slot is milled also around the pockets, there is no need for cutouts
         self.appendSubstrate(frameBody)
 
     def makeRailsTb(self, thickness: KiLength, minHeight: KiLength = 0,
@@ -2454,8 +2459,9 @@ class Panel:
         cutouts = cutouts.difference(boards)
         self.fullTabCutouts = self.fullTabCutouts.union(cutouts)
         if self.backbonePieces:
+            self.boardSubstrate.cut(
+                shapely.ops.unary_union(self.backbonePieces).intersection(cutouts))
             self.backbonePieces = [x.difference(cutouts) for x in self.backbonePieces]
-            self.boardSubstrate.cut(cutouts)
         self.appendSubstrate([x for x in chain(listGeometries(tabs), patches)
             if isinstance(x, Polygon) and not x.is_empty])
         return cuts
