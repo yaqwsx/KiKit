@@ -24,6 +24,7 @@ def install(tmp_path, monkeypatch):
     emptyDir = tmp_path / "empty"
     emptyDir.mkdir()
     monkeypatch.setenv("PATH", str(emptyDir))
+    monkeypatch.delenv("KICAD_CLI", raising=False)
 
     def build(modules, files=()):
         paths = [tmp_path / x for x in [*modules, *files]]
@@ -38,12 +39,54 @@ def install(tmp_path, monkeypatch):
     return build
 
 
-def test_pathTakesPrecedence(install, monkeypatch):
+def fakeCli(path, output):
+    path.write_text(f"#!/bin/sh\necho '{output}'\n")
+    path.chmod(0o755)
+
+
+@pytest.mark.parametrize("version, usePath", [
+    ("10.0.8", True),
+    ("10.0.8-1.fc42", True),
+    ("10.0.4", False),
+    ("9.0.8", False),
+    ("broken", False),
+])
+def test_pathIsUsedOnlyWithMatchingVersion(install, monkeypatch, version, usePath):
     root = install([f"{MAC_SITE_PACKAGES}/_pcbnew.so"],
                    [f"{MAC_CONTENTS}/MacOS/kicad-cli", "custom/kicad-cli"])
+    fakeCli(root / "custom/kicad-cli", version)
+    monkeypatch.setattr("pcbnew.GetBuildVersion",
+                        lambda: "10.0.8-10.0.8~ubuntu24.04.1")
+    monkeypatch.setenv("PATH", str(root / "custom"))
+
+    expected = "custom" if usePath else f"{MAC_CONTENTS}/MacOS"
+    assert findKicadCli() == str(root / expected / "kicad-cli")
+
+
+def test_differentVersionIsTheLastResort(install, monkeypatch, capfd):
+    root = install([f"{MAC_SITE_PACKAGES}/_pcbnew.so"], ["custom/kicad-cli"])
+    fakeCli(root / "custom/kicad-cli", "5.0.0")
     monkeypatch.setenv("PATH", str(root / "custom"))
 
     assert findKicadCli() == str(root / "custom/kicad-cli")
+    assert "has a different version" in capfd.readouterr().err
+
+
+def test_environmentOverridesInstallation(install, monkeypatch):
+    root = install([f"{MAC_SITE_PACKAGES}/_pcbnew.so"],
+                   [f"{MAC_CONTENTS}/MacOS/kicad-cli", "custom/my-cli"])
+    monkeypatch.setenv("KICAD_CLI", str(root / "custom/my-cli"))
+
+    assert findKicadCli() == str(root / "custom/my-cli")
+
+
+def test_invalidOverrideIsReported(install, monkeypatch):
+    root = install([f"{MAC_SITE_PACKAGES}/_pcbnew.so"],
+                   [f"{MAC_CONTENTS}/MacOS/kicad-cli"])
+    monkeypatch.setenv("KICAD_CLI", str(root / "missing"))
+
+    with pytest.raises(RuntimeError, match="KICAD_CLI is set to"):
+        findKicadCli()
 
 
 @pytest.mark.parametrize("module", [
