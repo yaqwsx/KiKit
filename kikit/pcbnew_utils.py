@@ -39,12 +39,6 @@ def setDoNotAllowZoneFills(zone, value):
     fn = getattr(zone, 'SetDoNotAllowZoneFills', None) or getattr(zone, 'SetDoNotAllowCopperPour')
     fn(value)
 
-def getItemDescription(item, units=None):
-    if units is None:
-        units = EDA_UNITS_MM
-    uProvider = pcbnew.UNITS_PROVIDER(pcbnew.pcbIUScale, units)
-    return item.GetItemDescription(uProvider, True)
-
 def increaseZonePriorities(board, amount=1):
     for zone in board.Zones():
         zone.SetAssignedPriority(zone.GetAssignedPriority() + amount)
