@@ -1499,7 +1499,8 @@ class Panel:
                     self.drcExclusions.append(DrcExclusion(
                         drcE.type,
                         newPosition,
-                        newObjects
+                        newObjects,
+                        drcE.layer
                     ))
                 except KeyError as e:
                     continue # We cannot handle DRC exclusions with board edges

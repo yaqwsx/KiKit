@@ -7,7 +7,7 @@ import sys
 import tempfile
 from collections import Counter
 from dataclasses import dataclass, field
-from typing import Any, Dict, Iterable, List, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 import pcbnew
 from kikit.pcbnew_utils import EDA_UNITS_MM, EDA_UNITS_INCH, resolveItem
@@ -17,11 +17,32 @@ from kikit.kicad_cli import findKicadCli
 
 NULL_UUID = "00000000-0000-0000-0000-000000000000"
 
+# Types of violations with a single item. KiCAD stores the name of the layer in
+# place of the second one
+SINGLE_ITEM_TYPES = ("copper_sliver", "generic_warning", "generic_error")
+
+def _splitExclusionFields(type: str, fields: List[str]) -> Tuple[List[str], Optional[str]]:
+    """
+    Given the fields of a serialized exclusion that follow the position, return
+    UUIDs of the items (including the null ones) and name of the layer.
+    """
+    if type in SINGLE_ITEM_TYPES and len(fields) == 2 and fields[1] != NULL_UUID:
+        return fields[:1], fields[1]
+    if type == "starved_thermal" and len(fields) == 3:
+        return fields[:2], fields[2]
+    if type == "unconnected_items" and len(fields) == 4:
+        # The layer and type of the marker. KiCAD ignores them, it can also
+        # read the exclusion without them.
+        return fields[2:], None
+    return fields, None
+
 @dataclass
 class DrcExclusion:
     type: str
     position: pcbnew.VECTOR2I
     objects: List[pcbnew.BOARD_ITEM] = field(default_factory=list)
+    # Name of the layer; KiCAD stores it only for some of the types
+    layer: Optional[str] = None
 
 @dataclass
 class DrcReport:
@@ -132,7 +153,8 @@ def _readExclusionsFromProjectFile(boardFilename: str) -> List[CliDrcExclusion]:
     result = []
     for e in exclusions:
         items = e.split("|")
-        uuids = [u for u in items[3:] if u != NULL_UUID]
+        uuids, _ = _splitExclusionFields(items[0], items[3:])
+        uuids = [u for u in uuids if u != NULL_UUID]
         result.append(CliDrcExclusion(items[0], uuids))
     return result
 
@@ -183,11 +205,13 @@ def _runCliDrc(kicadCli: str, boardFile: str, strict: bool) -> DrcReport:
 
 def deserializeExclusion(exclusionText: str, board: pcbnew.BOARD) -> DrcExclusion:
     items = exclusionText.split("|")
-    objects = [resolveItem(board, pcbnew.KIID(x)) for x in items[3:]]
+    uuids, layer = _splitExclusionFields(items[0], items[3:])
+    objects = [resolveItem(board, pcbnew.KIID(x)) for x in uuids]
     objects = [x for x in objects if x is not None]
     return DrcExclusion(items[0],
                         pcbnew.VECTOR2I(int(items[1]), int(items[2])),
-                        objects)
+                        objects,
+                        layer)
 
 def serializeExclusion(exclusion: DrcExclusion) -> str:
     objIds = [x.m_Uuid.AsString() for x in exclusion.objects]
@@ -197,8 +221,11 @@ def serializeExclusion(exclusion: DrcExclusion) -> str:
     # same relative order.
     if exclusion.type == "courtyards_overlap":
         objIds.sort()
-    while len(objIds) < 2:
-        objIds.append("00000000-0000-0000-0000-000000000000")
+    isSingleItem = exclusion.type in SINGLE_ITEM_TYPES and exclusion.layer is not None
+    while len(objIds) < (1 if isSingleItem else 2):
+        objIds.append(NULL_UUID)
+    if exclusion.layer is not None:
+        objIds.append(exclusion.layer)
     return "|".join([
         str(exclusion.type),
         str(exclusion.position[0]),

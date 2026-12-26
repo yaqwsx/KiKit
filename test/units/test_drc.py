@@ -9,6 +9,7 @@ from kikit import drc
 from kikit.drc import (CliDrcExclusion, CliViolation, DrcExclusion, DrcReport,
     serializeExclusion)
 from kikit.drc_ui import ReportLevel
+from kikit.panelize import Panel
 
 RESOURCES = Path(__file__).parent.parent / "resources"
 
@@ -101,13 +102,13 @@ def test_runImplPassesOnEmptyReport(monkeypatch, level):
 SLIVERS = [(100, 100), (100, 120)]
 
 
-def sliver_exclusion(position):
+def sliver_exclusion(position, layer="F.Cu"):
     # KiCAD stores the layer instead of the second item for copper slivers
     x, y = (pcbnew.FromMM(c) for c in position)
-    return f"copper_sliver|{x}|{y}|{drc.NULL_UUID}|F.Cu"
+    return f"copper_sliver|{x}|{y}|{drc.NULL_UUID}|{layer}"
 
 
-def board_with_slivers(path, exclusions):
+def board_with_slivers(path, exclusions, layer=pcbnew.F_Cu):
     """
     Build a board with a copper sliver at each of the SLIVERS positions. Copper
     slivers are errors and kicad-cli reports them without any related items.
@@ -128,9 +129,9 @@ def board_with_slivers(path, exclusions):
                        (15, 5), (10, 5), (10, 0.5)]:
             polygon.Append(pcbnew.VECTOR2I_MM(x + dx, y + dy))
         zone = pcbnew.ZONE(board)
-        zone.SetLayer(pcbnew.F_Cu)
+        zone.SetLayer(layer)
         zone.AddPolygon(polygon.Outline(0))
-        zone.SetFilledPolysList(pcbnew.F_Cu, polygon)
+        zone.SetFilledPolysList(layer, polygon)
         zone.SetIsFilled(True)
         board.Add(zone)
     board.Save(board.GetFileName())
@@ -190,3 +191,62 @@ def test_exclusionPrunesSingleViolation(violations, exclusions, reported):
 
     assert len(report.drc) == reported
     assert not any(x.excluded for x in report.drc)
+
+
+ITEM_A = "922f3465-f667-4eb9-90ee-a82293a759ec"
+ITEM_B = "f9be7bcb-840b-4ade-a7d4-31f923b7780f"
+
+
+@pytest.mark.parametrize("fields, serialized", [
+    (f"copper_sliver|1|2|{drc.NULL_UUID}|B.Cu", None),
+    (f"generic_error|1|2|{ITEM_A}|F.Cu", None),
+    (f"starved_thermal|1|2|{ITEM_A}|{ITEM_B}|B.Cu", None),
+    (f"starved_thermal|1|2|{ITEM_A}|{ITEM_B}", None),
+    (f"clearance|1|2|{ITEM_A}|{ITEM_B}", None),
+    (f"isolated_copper|1|2|{ITEM_A}|{drc.NULL_UUID}", None),
+    # Written by KiKit before it handled the layers
+    (f"copper_sliver|1|2|{drc.NULL_UUID}|{drc.NULL_UUID}", None),
+    # KiCAD reads both forms and does not use the additional fields
+    (f"unconnected_items|1|2|F.Cu|1|{ITEM_A}|{ITEM_B}",
+     f"unconnected_items|1|2|{ITEM_A}|{ITEM_B}"),
+])
+def test_exclusionRoundTrip(monkeypatch, fields, serialized):
+    monkeypatch.setattr(drc, "resolveItem", lambda board, uuid:
+        None if uuid.AsString() == drc.NULL_UUID
+             else item_with_uuid(uuid.AsString()))
+
+    exclusion = drc.deserializeExclusion(fields, None)
+
+    assert serializeExclusion(exclusion) == (serialized or fields)
+
+
+@pytest.mark.parametrize("exclusion", [
+    f"starved_thermal|1|2|{ITEM_A}|{ITEM_B}|B.Cu",
+    f"unconnected_items|1|2|F.Cu|1|{ITEM_A}|{ITEM_B}",
+])
+def test_layerIsNotAnItemOfExclusion(tmp_path, exclusion):
+    (tmp_path / "board.kicad_pro").write_text(json.dumps(
+        {"board": {"design_settings": {"drc_exclusions": [exclusion]}}}))
+
+    (parsed,) = drc._readExclusionsFromProjectFile(
+        str(tmp_path / "board.kicad_pcb"))
+
+    assert parsed.uuids == [ITEM_A, ITEM_B]
+
+
+@pytest.mark.parametrize("excluded", [[], SLIVERS[:1], SLIVERS])
+def test_panelKeepsExclusionsWithoutItems(tmp_path, excluded):
+    # KiCAD falls back to F.Cu if the layer in an exclusion is not valid
+    source = board_with_slivers(
+        tmp_path, [sliver_exclusion(x, "B.Cu") for x in excluded], pcbnew.B_Cu)
+    panel = Panel(str(tmp_path / "panel.kicad_pcb"))
+    panel.appendBoard(source.GetFileName(), pcbnew.VECTOR2I_MM(50, 60))
+    panel.save()
+    messages = []
+
+    drc.runImpl(
+        pcbnew.LoadBoard(str(tmp_path / "panel.kicad_pcb")),
+        useMm=True, ignoreExcluded=True, strict=False,
+        level=ReportLevel.error, yieldViolation=messages.append)
+
+    assert "".join(messages).count("[copper_sliver]") == 2 - len(excluded)
