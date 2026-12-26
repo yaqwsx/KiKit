@@ -8,6 +8,9 @@ case you are not sure about parameter naming.
 The GUI is designed to be run in a standalone instance of Pcbnew (not executed
 from a project) as the generated panel replaces the currently open board.
 
+The tool refuses to start when a non-empty board is opened, as the board would be
+replaced by the preview.
+
 You can invoke the GUI via clicking on the panelization icon:
 
 ![Pcbnew toolbar with the icon](../resources/panelizeToolbar.png)
