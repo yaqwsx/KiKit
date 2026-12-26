@@ -1,28 +1,25 @@
-import importlib.util
 import os
+import sys
 
 import pytest
 
-_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-_MODULE_PATH = os.path.join(_ROOT, "kikit", "html_template.py")
+import kikit
+from kikit.present import importTemplateRenderer
+
 _DEFAULT_TEMPLATE = os.path.join(
-    _ROOT, "kikit", "resources", "present", "templates", "default", "index.html"
+    os.path.dirname(kikit.__file__), "resources", "present", "templates", "default", "index.html"
 )
 
-# Load html_template directly without triggering kikit/__init__.py (imports pcbnew).
-_spec = importlib.util.spec_from_file_location("kikit_html_template", _MODULE_PATH)
-html_template = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(html_template)
 
-
-def _read_default_template():
-    with open(_DEFAULT_TEMPLATE, "r", encoding="utf-8") as f:
-        return f.read()
+def _render(context):
+    # The renderer comes from PcbDraw, which is an optional dependency
+    pytest.importorskip("pcbdraw.html_template")
+    with open(_DEFAULT_TEMPLATE, encoding="utf-8") as f:
+        return importTemplateRenderer()(f.read(), context)
 
 
 def test_default_template_full_context():
-    rendered = html_template.renderTemplate(
-        _read_default_template(),
+    rendered = _render(
         {
             "repo": "https://example.com/repo",
             "gitRev": "abcdef1234567890",
@@ -53,8 +50,7 @@ def test_default_template_full_context():
 
 
 def test_default_template_without_git_or_repo_or_boards():
-    rendered = html_template.renderTemplate(
-        _read_default_template(),
+    rendered = _render(
         {
             "repo": "",
             "gitRev": None,
@@ -71,8 +67,7 @@ def test_default_template_without_git_or_repo_or_boards():
 
 
 def test_default_template_git_without_repo_omits_link():
-    rendered = html_template.renderTemplate(
-        _read_default_template(),
+    rendered = _render(
         {
             "repo": None,
             "gitRev": "1234567890",
@@ -88,65 +83,10 @@ def test_default_template_git_without_repo_omits_link():
     assert "/tree/" not in rendered
 
 
-def test_escaping_matches_pybars3_six_chars():
-    out = html_template.renderTemplate(
-        "{{val}}|{{{val}}}|{{& val}}",
-        {"val": """<&>"'`"""},
-    )
-    assert out == """&lt;&amp;&gt;&quot;&#x27;&#x60;|<&>"'`|<&>"'`"""
-
-
-def test_if_unless_else_each_and_comments():
-    tpl = (
-        "{{! single comment }}{{!-- multi\nline --}}"
-        "{{#if flag}}yes{{else}}no{{/if}}|"
-        "{{#unless flag}}hidden{{else}}shown{{/unless}}|"
-        "{{#each items}}[{{this.k}}:{{k}}:{{this}}]{{else}}empty{{/each}}|"
-        "{{#each emptyItems}}x{{else}}none{{/each}}|"
-        "{{a.b.c}}|{{missing}}"
-    )
-    rendered = html_template.renderTemplate(
-        tpl,
-        {
-            "flag": True,
-            "items": [{"k": "v1"}, {"k": "v2"}],
-            "emptyItems": [],
-            "a": {"b": {"c": 42}},
-        },
-    )
-    assert "[v1:v1:" in rendered
-    assert rendered.startswith("yes|shown|[v1:v1:")
-    assert rendered.endswith("|none|42|")
-
-
-def test_scalar_each_and_attribute_safety():
-    tpl = "{{#each nums}}{{this}},{{/each}}"
-    assert html_template.renderTemplate(tpl, {"nums": [1, 2, 3]}) == "1,2,3,"
-    # Dict-only lookup does not leak Python object attributes like __class__.
-    assert html_template.renderTemplate("{{x.__class__}}", {"x": "hi"}) == ""
-
-
-@pytest.mark.parametrize(
-    "bad_template",
-    [
-        # CVE-2026-119716 / CWE-94 style bracketed code-injection payload
-        '{{foo["] + __import__("os").system("echo PWN") + ["]}}',
-        "{{helper arg}}",
-        "{{> partial}}",
-        "{{#with obj}}{{/with}}",
-        "{{#if a}}unclosed",
-        "{{#if a}}{{/each}}",
-        "{{/if}}",
-        "{{else}}",
-        "{{#if a}}1{{else}}2{{else}}3{{/if}}",
-        "{{unclosed",
-        "{{{unclosed}}",
-        "{{!unclosed",
-        "{{!--unclosed",
-        "{{}}",
-        "{{a..b}}",
-    ],
-)
-def test_rejects_malformed_or_injection_templates(bad_template):
-    with pytest.raises(ValueError):
-        html_template.renderTemplate(bad_template, {"a": True, "obj": {}})
+@pytest.mark.parametrize("missing", ["pcbdraw", "pcbdraw.html_template"])
+def test_missing_or_old_pcbdraw_is_reported(monkeypatch, missing):
+    monkeypatch.setitem(sys.modules, missing, None)
+    if missing == "pcbdraw":
+        monkeypatch.delitem(sys.modules, "pcbdraw.html_template", raising=False)
+    with pytest.raises(RuntimeError, match="PcbDraw 1.5.0 or newer"):
+        importTemplateRenderer()

@@ -37,6 +37,7 @@ setuptools.setup(
     ],
     extras_require={
         "dev": ["pytest"],
+        "present": ["pcbdraw>=1.5.0"],
     },
     zip_safe=False,
     include_package_data=True,
