@@ -1,5 +1,6 @@
 import pytest
-from shapely.geometry import Point
+from shapely.geometry import Point, box
+from kikit.common import fromMm
 from kikit.substrate import *
 
 def test_biteBoundary():
@@ -421,3 +422,20 @@ def test_extractRingsShortSegment(length, count):
     assert len(rings[0]) == count
     # Points are matched on a 100 nm grid, so a vertex can move by that much
     assert Substrate(shapes).substrates.area == pytest.approx(size ** 2, abs=100 * size)
+
+
+def test_partitionLinesTouchOuterEdges():
+    # Only the inner edges can be shrunk; otherwise, there is a narrow gap
+    # between the tabs and the frame
+    boards = []
+    for y in (0, 10, 20):
+        s = Substrate([])
+        s.union(box(0, fromMm(y), fromMm(10), fromMm(y + 10)))
+        boards.append(s)
+
+    boxes = SubstratePartitionLines(boards)._preprocessBoxes(
+        {i: s.bounds() for i, s in enumerate(boards)})
+
+    assert boxes[0][1] == 0
+    assert boxes[0][3] < fromMm(10)
+    assert boxes[2][3] == fromMm(30)

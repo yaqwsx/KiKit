@@ -1447,7 +1447,7 @@ class SubstratePartitionLines:
         minx = min(map(lambda x: x[0], boxes.values()))
         miny = min(map(lambda x: x[1], boxes.values()))
         maxx = max(map(lambda x: x[2], boxes.values()))
-        maxy = min(map(lambda x: x[3], boxes.values()))
+        maxy = max(map(lambda x: x[3], boxes.values()))
 
         newBoxes = {}
         for i, b in boxes.items():
