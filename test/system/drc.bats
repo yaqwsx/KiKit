@@ -29,3 +29,45 @@ load common
     echo "Report of fail-ignored\n: $output"
     [ "$status" -eq 0 ]
 }
+
+# Copy a board, remove its tracks and report the missing connections as warnings
+unroute() {
+    python3 - "$1" "$2" <<EOF
+import json, sys
+import pcbnew
+
+source, target = sys.argv[1:]
+board = pcbnew.LoadBoard(source + ".kicad_pcb")
+for track in list(board.GetTracks()):
+    board.Delete(track)
+board.Save(target + ".kicad_pcb")
+
+with open(source + ".kicad_pro", encoding="utf-8") as f:
+    project = json.load(f)
+severities = project["board"]["design_settings"]["rule_severities"]
+severities["unconnected_items"] = "warning"
+with open(target + ".kicad_pro", "w", encoding="utf-8") as f:
+    json.dump(project, f)
+EOF
+}
+
+@test "DRC errors are not hidden by unconnected items warnings" {
+    unroute $RES/conn-fail unrouted-fail
+    run kikit drc run unrouted-fail.kicad_pcb
+    echo "Report of errors and warnings\n: $output"
+    [ "$status" -eq 1 ]
+
+    run kikit fab oshpark unrouted-fail.kicad_pcb unrouted-fail-fab
+    echo "Fab output\n: $output"
+    [ "$status" -eq 1 ]
+    [ ! -e unrouted-fail-fab/gerbers.zip ]
+
+    unroute $RES/conn unrouted
+    run kikit drc run unrouted.kicad_pcb
+    echo "Report of warnings\n: $output"
+    [ "$status" -eq 0 ]
+
+    run kikit drc run --level warning unrouted.kicad_pcb
+    echo "Report of warnings on the warning level\n: $output"
+    [ "$status" -eq 1 ]
+}
