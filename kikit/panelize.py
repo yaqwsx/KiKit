@@ -2302,6 +2302,8 @@ class Panel:
             return abs(dir[0]) * hwidth + abs(dir[1]) * vwidth
         def countFn(edgeLength, dir):
             countLimit = abs(dir[0]) * hcount + abs(dir[1]) * vcount
+            if countLimit == 0:
+                return 0 # The width is irrelevant, it can be even zero
             width = widthFn(edgeLength, dir)
             return min(countLimit, maxTabCount(edgeLength, width, minDistance))
         return self._buildTabAnnotations(countFn, widthFn, ghostSubstrates)
