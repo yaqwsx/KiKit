@@ -398,11 +398,15 @@ def isBoardEdge(edge):
     """
     return isinstance(edge, pcbnew.PCB_SHAPE) and edge.GetLayer() == pcbnew.Edge_Cuts
 
-def tabSpacing(width, count):
+def tabSpacing(width, count, spacing=0):
     """
     Given a width of board edge and tab count, return an iterable with tab
-    offsets.
+    offsets. If spacing is given, the tabs are centered on the edge as a group
+    with this distance between their centers, unless the group does not fit.
     """
+    if spacing > 0 and spacing * (count - 1) < width:
+        start = (width - spacing * (count - 1)) / 2
+        return [start + spacing * i for i in range(count)]
     return [width * i / (count + 1) for i in range(1, count + 1)]
 
 def prolongCut(cut, prolongation):
@@ -2020,7 +2024,7 @@ class Panel:
         self.boardSubstrate.union(tabs)
         return cuts
 
-    def _buildTabAnnotationForEdge(self, edge, dir, count, width):
+    def _buildTabAnnotationForEdge(self, edge, dir, count, width, spacing=0):
         """
         Given an edge as AxialLine, dir and count, return a list of
         annotations.
@@ -2029,9 +2033,9 @@ class Panel:
             abs(dir[0]) * edge.x + abs(dir[1]) * (edge.min + offset),
             abs(dir[1]) * edge.x + abs(dir[0]) * (edge.min + offset))
         return [TabAnnotation(None, pos(offset), dir, width)
-            for offset in tabSpacing(edge.length, count)]
+            for offset in tabSpacing(edge.length, count, spacing)]
 
-    def _buildTabAnnotations(self, countFn, widthFn, ghostSubstrates):
+    def _buildTabAnnotations(self, countFn, widthFn, ghostSubstrates, spacing=0):
         """
         Add tab annotations for the individual substrates based on their
         bounding boxes. Assign tabs annotations to the edges of the bounding
@@ -2057,11 +2061,11 @@ class Panel:
                         edge.min, edge.max = section.min, section.max
                         tWidth = widthFn(edge.length, dir)
                         tCount = countFn(edge.length, dir)
-                        a = self._buildTabAnnotationForEdge(edge, dir, tCount, tWidth)
+                        a = self._buildTabAnnotationForEdge(edge, dir, tCount, tWidth, spacing)
                         self.substrates[i].annotations.extend(a)
 
     def buildTabAnnotationsFixed(self, hcount, vcount, hwidth, vwidth,
-            minDistance, ghostSubstrates):
+            minDistance, ghostSubstrates, spacing=0):
         """
         Add tab annotations for the individual substrates based on number of
         tabs in horizontal and vertical direction. You can specify individual
@@ -2069,6 +2073,9 @@ class Panel:
 
         If the edge is short for the specified number of tabs with given minimal
         spacing, the count is reduced.
+
+        If spacing is given, the tabs are centered on the edge as a group with
+        this distance between their centers instead of being spaced uniformly.
 
         You can also specify ghost substrates (for the future framing).
         """
@@ -2078,7 +2085,7 @@ class Panel:
             countLimit = abs(dir[0]) * hcount + abs(dir[1]) * vcount
             width = widthFn(edgeLength, dir)
             return min(countLimit, maxTabCount(edgeLength, width, minDistance))
-        return self._buildTabAnnotations(countFn, widthFn, ghostSubstrates)
+        return self._buildTabAnnotations(countFn, widthFn, ghostSubstrates, spacing)
 
 
     def buildTabAnnotationsSpacing(self, spacing, hwidth, vwidth, ghostSubstrates):

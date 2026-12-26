@@ -41,6 +41,7 @@
         "hwidth": "3mm",
         "vwidth": "3mm",
         "mindistance": "0mm",
+        "tabspacing": "0mm",
         "spacing": "10mm",
         "tabfootprints": "kikit:Tab",
         "fillet": "0mm",

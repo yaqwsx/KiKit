@@ -392,6 +392,9 @@ TABS_SECTION = {
     "mindistance": SLength(
         typeIn(["fixed", "plugin"]),
         "Minimal spacing between the tabs. If there are too many tabs, their count is reduced."),
+    "tabspacing": SLength(
+        typeIn(["fixed", "plugin"]),
+        "Distance between tab centers. The tabs are centered on the edge as a group."),
     "spacing": SLength(
         typeIn(["spacing", "plugin"]),
         "The maximum spacing of the tabs."),
