@@ -1753,13 +1753,20 @@ millimeters and degrees. You can read the XY corrections by hovering cursor over
 the intended origin in footprint editor and mark the coordinates. Note that
 first the rotation correction is applied, then the translation. Usually, you
 will need only the rotation correction.</p>
+<p>Unlike in the <a href="../jlcpcb/">JLC PCB exporter</a>, the correction is not converted for
+components on the bottom side. The rotation is counterclockwise as seen from the
+top side of the board. Therefore, compared to the same component on the top side,
+you have to flip the sign of both Y and rotation.</p>
+<p>You can also specify the corrections for groups of components in a file via
+<code>--correctionpatterns</code>. See <a href="../jlcpcb/#correction-pattern-files">the format of the
+file</a>.</p>
 <h2 id="using-corrections-to-configure-jumpers">Using Corrections to Configure Jumpers</h2>
 <p>If your board features solder jumpers you can use the corrections to specify
 their default value. The solder jumper should be designed such it can fit a zero
 Ohm resistor in suitable size. Then specify an order code of the zero Ohm
 resistor for the jumper and adjust correction so it fits the default position.</p>
 <p>Note that you can specify multiple correction fields by <code>--corrections &lt;comma
-separated list of correction filed names&gt;</code>. The first found correction field is
+separated list of correction field names&gt;</code>. The first found correction field is
 used. This allows you to keep several configuration of the solder jumpers in
 your design e.g., in fields <code>PCBWAY_CORRECTION_CFG_1</code> and
 <code>PCBWAY_CORRECTION_CFG_2</code>. Then you can simply change the board configuration by

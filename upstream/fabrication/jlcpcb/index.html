@@ -1393,6 +1393,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#correction-pattern-files" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Correction Pattern Files
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#using-corrections-to-configure-jumpers" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1667,6 +1678,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#correction-pattern-files" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Correction Pattern Files
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#using-corrections-to-configure-jumpers" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1754,17 +1776,54 @@ coordinates. KiKit rotates the correction vector by the footprint's placement
 angle before applying it. You can read the XY corrections by hovering cursor
 over the intended origin in footprint editor and mark the coordinates. Usually,
 you will need only the rotation correction.</p>
+<p>The same correction is valid for both sides of the board: always read it from the
+footprint editor, where the footprint is seen from its component side. Do not
+change any sign for components on the bottom side.</p>
+<p><strong>Note:</strong> KiKit 1.8.1 and older applied the Y correction of bottom-side
+components with the opposite sign. If you tuned it with such a version (either in
+the component field or in a correction pattern file), flip the sign of Y. KiKit
+prints a warning with the list of bottom-side components that have a Y
+correction.</p>
 <p><strong>Example:</strong> A component appears rotated 90° clockwise from what it should be
 after JLCPCB assembly. To fix this, set <code>JLCPCB_CORRECTION</code> to <code>0;0;90</code>. This
 applies a 90° counterclockwise correction, cancelling out the error. If the
 component also needs a 1 mm X offset in its local frame, use <code>1;0;90</code>.</p>
+<h2 id="correction-pattern-files">Correction Pattern Files</h2>
+<p>Specifying corrections for individual components can quickly become tedious. You
+can also specify them for groups of components in a CSV file and pass it via
+<code>--correctionpatterns &lt;file&gt;</code>:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>"Pattern","X correction","Y correction","Rotation"
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>"^U101$",0,0,180
+<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a>"^COS1333TR$",0,0,-90
+<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a>":PinHeader_2x06_P2.54mm_",1.27,6.35,90
+<a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a>":SOIC-8_3.9x4.9mm_P1.27mm",0,0,-90
+<a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a>":SOT-23$",0,0,180
+</code></pre></div>
+<p>The corrections have the same meaning as in the correction field. The header is
+optional.</p>
+<p>The pattern is a regular expression. It is searched for in the reference, the
+value and the footprint name (including the library, e.g.,
+<code>Package_TO_SOT_SMD:SOT-23-5</code>) of the component; it applies when any of them
+matches. In the example above, the first row matches the component <code>U101</code>, the
+second one all components with value <code>COS1333TR</code> and the rest matches footprints.</p>
+<p>The pattern can match anywhere in the text. Use <code>^</code> and <code>$</code> to match the
+beginning and the end: <code>U10</code> also matches <code>U101</code>, and <code>:SOT-23</code> also matches
+<code>SOT-23-5</code>.</p>
+<p>The first matching row is used, so put specific patterns before the general ones.
+The file is used only for components that have no correction field or have it
+empty.</p>
+<p>KiKit 1.8.1 and older used an extra column (part ID) after the pattern. The
+column had no effect. KiKit still reads such files the original way, i.e., the
+pattern is matched only against the beginning of the footprint name, and prints a
+warning. To convert the file, remove the column and add <code>^</code> to the beginning of
+the patterns (and of each alternative separated by <code>|</code>).</p>
 <h2 id="using-corrections-to-configure-jumpers">Using Corrections to Configure Jumpers</h2>
 <p>If your board features solder jumpers you can use the corrections to specify
 their default value. The solder jumper should be designed such it can fit a zero
 Ohm resistor in suitable size. Then specify an order code of the zero Ohm
 resistor for the jumper and adjust correction so it fits the default position.</p>
 <p>Note that you can specify multiple correction fields by <code>--corrections &lt;comma
-separated list of correction filed names&gt;</code>. The first found correction field is
+separated list of correction field names&gt;</code>. The first found correction field is
 used. This allows you to keep several configuration of the solder jumpers in
 your design e.g., in fields <code>JLCPCB_CORRECTION_CFG_1</code> and
 <code>JLCPCB_CORRECTION_CFG_2</code>. Then you can simply change the board configuration by

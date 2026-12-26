@@ -1633,6 +1633,13 @@ millimeters and degrees. You can read the XY corrections by hovering cursor over
 the intended origin in footprint editor and mark the coordinates. Note that
 first the rotation correction is applied, then the translation. Usually, you
 will need only the rotation correction.</p>
+<p>Unlike in the <a href="../jlcpcb/">JLC PCB exporter</a>, the correction is not converted for
+components on the bottom side. The rotation is counterclockwise as seen from the
+top side of the board. Therefore, compared to the same component on the top side,
+you have to flip the sign of both Y and rotation.</p>
+<p>You can also specify the corrections for groups of components in a file via
+<code>--correctionpatterns</code>. See <a href="../jlcpcb/#correction-pattern-files">the format of the
+file</a>.</p>
 
 
 
