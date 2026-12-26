@@ -166,8 +166,8 @@ def test_exclusionsOfViolationsWithoutItems(
     assert failed == (reported > 0)
 
 
-def clearance(*uuids, excluded=False):
-    return CliViolation("clearance", "", "error",
+def clearance(*uuids, excluded=False, actual="0.1 mm"):
+    return CliViolation("clearance", f"Clearance violation ({actual})", "error",
         [{"uuid": x} for x in uuids], excluded)
 
 
@@ -175,13 +175,17 @@ def clearance(*uuids, excluded=False):
     # KiCAD can report the items in a different order than the exclusion
     ([clearance("b", "a")], [["a", "b"]], 0),
     # The same items collide on two places, only one of them is excluded
-    ([clearance("a", "b"), clearance("a", "b", excluded=True)], [["a", "b"]], 1),
-    ([clearance("a", "b"), clearance("b", "a")], [["a", "b"]], 1),
+    ([clearance("a", "b", actual="0 mm"), clearance("a", "b", excluded=True)],
+        [["a", "b"]], 1),
+    ([clearance("a", "b"), clearance("b", "a", actual="0 mm")], [["a", "b"]], 1),
     # Both places are excluded, KiCAD recognized only one of them
-    ([clearance("b", "a"), clearance("a", "b", excluded=True)],
+    ([clearance("b", "a", actual="0 mm"), clearance("a", "b", excluded=True)],
         [["a", "b"], ["a", "b"]], 0),
-    # KiCAD can use a single exclusion for violations on multiple layers
+    # A violation on multiple layers can have only a single exclusion. KiCAD 10
+    # uses it for all of them, KiCAD 9 only for the first one.
     ([clearance("a", "b", excluded=True)] * 2, [["a", "b"]], 0),
+    ([clearance("a", "b"), clearance("a", "b", excluded=True)], [["a", "b"]], 0),
+    ([clearance("b", "a")] * 2, [["a", "b"]], 0),
     ([clearance("a", "c")], [["a", "b"]], 1),
 ])
 def test_exclusionPrunesSingleViolation(violations, exclusions, reported):
@@ -200,6 +204,8 @@ ITEM_B = "f9be7bcb-840b-4ade-a7d4-31f923b7780f"
 @pytest.mark.parametrize("fields, serialized", [
     (f"copper_sliver|1|2|{drc.NULL_UUID}|B.Cu", None),
     (f"generic_error|1|2|{ITEM_A}|F.Cu", None),
+    # Written by KiCAD 8
+    (f"generic_error|1|2|{ITEM_A}|{ITEM_B}", None),
     (f"starved_thermal|1|2|{ITEM_A}|{ITEM_B}|B.Cu", None),
     (f"starved_thermal|1|2|{ITEM_A}|{ITEM_B}", None),
     (f"clearance|1|2|{ITEM_A}|{ITEM_B}", None),
@@ -266,3 +272,14 @@ def test_boardWithoutProjectHasNoExclusions(tmp_path):
     # Slivers are warnings by default
     assert run(ReportLevel.error) == (False, 0)
     assert run(ReportLevel.warning) == (True, 2)
+
+
+@pytest.mark.parametrize("lines, tested", [
+    (["Found 5 violations", "Found 6 unconnected items",
+      "Found 0 schematic parity issues"], True),
+    (["Found 5 violations", "Found 6 unconnected items"], False),
+])
+def test_skippedParityIsRecognized(lines, tested):
+    output = "\n".join([*lines, "Saved DRC Report to /tmp/tmp1.json", ""])
+
+    assert drc._parityTested(output, "/tmp/tmp1.json") == tested
