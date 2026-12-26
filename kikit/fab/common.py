@@ -2,7 +2,6 @@ import csv
 from dataclasses import dataclass
 from enum import Enum
 import re
-from typing import OrderedDict
 from kikit.project import KiCADProject
 import pcbnew
 from math import sin, cos, radians
@@ -69,9 +68,16 @@ class CorrectionPattern:
     x_correction: float
     y_correction: float
     rotation: float
+    legacy: bool = False # Comes from a file with the part ID column
 
-class CorrectionPatternError(Exception):
-    pass
+    def matches(self, footprint):
+        # GetFPIDAsString returns the full footprint name including the
+        # library in the form of "Resistor_SMD:R_0402_1005Metric"
+        footprintName = footprint.GetFPIDAsString()
+        if self.legacy:
+            return self.pattern.match(footprintName) is not None
+        return any(self.pattern.search(x) for x in
+            [footprint.GetReference(), footprint.GetValue(), footprintName])
 
 def layerToSide(layer):
     if layer == pcbnew.F_Cu:
@@ -124,47 +130,62 @@ def readCorrectionPatterns(filename):
     Read footprint correction pattern file.
 
     The file should be a CSV file with the following fields:
-    - Regexp to match to the footprint
-    - Regexp to match to the part id (ignored at the moment)
+    - Regexp to search for in the reference, value or footprint
     - X correction
     - Y correction
     - Rotation (positive is counterclockwise)
+
+    The header is optional. Files written for KiKit 1.8.1 and older have an extra
+    second column (part ID), which was never used. Such files keep their original
+    meaning: the pattern is matched against the beginning of the footprint name.
     """
-    corrections = OrderedDict()
+    with open(filename, encoding="utf-8-sig", newline="") as csvfile:
+        lines = csvfile.readlines()
+
+    def readRows(delimiter):
+        reader = csv.reader(lines, delimiter=delimiter, skipinitialspace=True)
+        return [(reader.line_num, row) for row in reader
+            if any(field.strip() for field in row)]
+
+    # Do not use csv.Sniffer: it gets confused by regular expressions and it
+    # considers the only line of a file to be a header
+    rows = max([readRows(d) for d in ",;\t"],
+        key=lambda rows: sum(len(row) >= 4 for _, row in rows))
+    if len(rows) == 0:
+        return []
+
+    legacy = len(rows[0][1]) > 4
     correctionPatterns = []
-    with open(filename, encoding="utf-8") as csvfile:
-        sample = csvfile.read(1024)
-        dialect = csv.Sniffer().sniff(sample)
-        has_header = csv.Sniffer().has_header(sample)
-        csvfile.seek(0)
-        reader = csv.reader(csvfile, dialect)
-        first = True
-        for row in reader:
-            if len(row) != 4:
-                raise CorrectionPatternError(f"Invalid number of fields in {row}")
-            if has_header and first:
-                first = False
-                continue
-            correctionPatterns.append(
-                CorrectionPattern(
-                    re.compile(row[0]),
-                    float(row[1]),
-                    float(row[2]),
-                    float(row[3]),
-                )
-            )
+    for i, (lineNumber, row) in enumerate(rows):
+        location = f"{filename}:{lineNumber}"
+        if len(row) < 4 or (len(row) > 4) != legacy:
+            raise FormatError(f"{location}: Expected {5 if legacy else 4} fields, got {len(row)}: {row}. "
+                "Patterns containing the delimiter have to be quoted")
+        corrections = row[2:5] if legacy else row[1:4]
+        numbers = "".join(corrections)
+        if i == 0 and re.search(r"[^\W\d]", numbers) and not re.search(r"\d", numbers):
+            continue # Header
+        if row[0] == "" and not legacy:
+            raise FormatError(f"{location}: The pattern is empty. Use '.*' to match all components")
+        try:
+            pattern = re.compile(row[0])
+        except re.error as e:
+            raise FormatError(f"{location}: Invalid pattern '{row[0]}': {e}") from None
+        try:
+            x, y, rotation = [float(f) for f in corrections]
+        except ValueError:
+            raise FormatError(f"{location}: Corrections {corrections} are not numbers") from None
+        correctionPatterns.append(CorrectionPattern(pattern, x, y, rotation, legacy))
+    if legacy:
+        print(f"WARNING: {filename} uses the old format with the part ID column. "
+            "The column is ignored and patterns match only the beginning of the footprint name. "
+            "Remove the column to match also references and values; "
+            "patterns then match anywhere in the text unless they start with '^'.")
     return correctionPatterns
 
 def applyCorrectionPattern(correctionPatterns, footprint):
-    footprintReference = footprint.GetReference()
-    footprintValue = footprint.GetValue()
-    # GetFPIDAsString returns the full footprint name including the
-    # library in the form of "Resistor_SMD:R_0402_1005Metric"
-    footprintName = footprint.GetFPIDAsString()
-    cps = lambda x: corpat.pattern.search(x)
     for corpat in correctionPatterns:
-        # try to match reference, value or footprint
-        if cps(footprintReference) or cps(footprintValue) or cps(footprintName):
+        if corpat.matches(footprint):
             return (corpat.x_correction, corpat.y_correction, corpat.rotation)
     return (0, 0, 0)
 

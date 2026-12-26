@@ -81,9 +81,9 @@ component also needs a 1 mm X offset in its local frame, use `1;0;90`.
 
 ## Correction Pattern Files
 
-Specifying corrections for individual components can quickly become tedious.
-It is also possible to specify correction patterns using CSV files. The
-correction pattern files have the following format:
+Specifying corrections for individual components can quickly become tedious. You
+can also specify them for groups of components in a CSV file and pass it via
+`--correctionpatterns <file>`:
 
 ```
 "Pattern","X correction","Y correction","Rotation"
@@ -91,28 +91,31 @@ correction pattern files have the following format:
 "^COS1333TR$",0,0,-90
 ":PinHeader_2x06_P2.54mm_",1.27,6.35,90
 ":SOIC-8_3.9x4.9mm_P1.27mm",0,0,-90
-":VQFN-20-1EP_3x3mm_P0.4mm_EP1.7x1.7mm",0,0,-90
-":SS5U100_TO-277",0.8,0,0
-":SOT-23",0,0,180
+":SOT-23$",0,0,180
 ```
 
-The X and Y correction values are in millimeters and refer to the
-component footprint original orientation. The rotation correction is in degrees,
-with positive values meaning counter-clockwise rotation.
+The corrections have the same meaning as in the correction field. The header is
+optional.
 
-The Pattern field is a regular expression that is matched against the
-reference, value and footprint fields of the component (in this order). For
-all footprints, the first matching pattern and field values are used. The
-pattern is matched against the whole string, so you should use `^` and `$`
-characters to match the beginning and the end of the string if you want to
-match the whole string.
+The pattern is a regular expression. It is searched for in the reference, the
+value and the footprint name (including the library, e.g.,
+`Package_TO_SOT_SMD:SOT-23-5`) of the component; it applies when any of them
+matches. In the example above, the first row matches the component `U101`, the
+second one all components with value `COS1333TR` and the rest matches footprints.
 
-In the example above, the first row matches a specific component with
-reference `U101`. The second row matches all components with value
-`COS1333TR`. The following rows match all components with a given footprint.
-For footprints, the pattern is matched against the whole footprint name,
-including the library - for example, `Package_TO_SOT_SMD:SOT-23-5`. To only
-match the name part, all footprint patterns in the example start with `:`.
+The pattern can match anywhere in the text. Use `^` and `$` to match the
+beginning and the end: `U10` also matches `U101`, and `:SOT-23` also matches
+`SOT-23-5`.
+
+The first matching row is used, so put specific patterns before the general ones.
+The file is used only for components that have no correction field or have it
+empty.
+
+KiKit 1.8.1 and older used an extra column (part ID) after the pattern. The
+column had no effect. KiKit still reads such files the original way, i.e., the
+pattern is matched only against the beginning of the footprint name, and prints a
+warning. To convert the file, remove the column and add `^` to the beginning of
+the patterns (and of each alternative separated by `|`).
 
 ## Using Corrections to Configure Jumpers
 

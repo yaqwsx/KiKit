@@ -67,6 +67,15 @@ the intended origin in footprint editor and mark the coordinates. Note that
 first the rotation correction is applied, then the translation. Usually, you
 will need only the rotation correction.
 
+Unlike in the [JLC PCB exporter](jlcpcb.md), the correction is not converted for
+components on the bottom side. The rotation is counterclockwise as seen from the
+top side of the board. Therefore, compared to the same component on the top side,
+you have to flip the sign of both Y and rotation.
+
+You can also specify the corrections for groups of components in a file via
+`--correctionpatterns`. See [the format of the
+file](jlcpcb.md#correction-pattern-files).
+
 ## Using Corrections to Configure Jumpers
 
 If your board features solder jumpers you can use the corrections to specify
@@ -75,7 +84,7 @@ Ohm resistor in suitable size. Then specify an order code of the zero Ohm
 resistor for the jumper and adjust correction so it fits the default position.
 
 Note that you can specify multiple correction fields by `--corrections <comma
-separated list of correction filed names>`. The first found correction field is
+separated list of correction field names>`. The first found correction field is
 used. This allows you to keep several configuration of the solder jumpers in
 your design e.g., in fields `PCBWAY_CORRECTION_CFG_1` and
 `PCBWAY_CORRECTION_CFG_2`. Then you can simply change the board configuration by

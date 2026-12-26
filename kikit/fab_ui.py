@@ -29,7 +29,8 @@ def fabCommand(f):
     help="Comma separated list of component fields field with LCSC order code. First existing field is used")
 @click.option("--corrections", type=str, default="JLCPCB_CORRECTION",
     help="Comma separated list of component fields with the correction value. First existing field is used")
-@click.option("--correctionpatterns", type=click.Path(dir_okay=False))
+@click.option("--correctionpatterns", type=click.Path(dir_okay=False),
+    help="CSV file with corrections for components without a correction field")
 @click.option("--missingError/--missingWarn", help="If a non-ignored component misses LCSC field, fail")
 @click.option("--autoname/--no-autoname", is_flag=True, help="Automatically name the output files based on the board name")
 def jlcpcb(**kwargs):
@@ -48,7 +49,8 @@ def jlcpcb(**kwargs):
 @click.option("--ignore", type=str, default="", help="Comma separated list of designators to exclude from SMT assembly")
 @click.option("--corrections", type=str, default="PCBWAY_CORRECTION",
     help="Comma separated list of component fields with the correction value. First existing field is used")
-@click.option("--correctionpatterns", type=click.Path(dir_okay=False))
+@click.option("--correctionpatterns", type=click.Path(dir_okay=False),
+    help="CSV file with corrections for components without a correction field")
 @click.option("--manufacturer", type=str, default="Manufacturer",
     help="Comma separated list of fields to extract manufacturer name from. First existing field is used.")
 @click.option("--partNumber", type=str, default="PartNumber",
@@ -91,7 +93,8 @@ def oshpark(**kwargs):
 @click.option("--ignore", type=str, default="", help="Comma separated list of designators to exclude from SMT assembly")
 @click.option("--corrections", type=str, default="YY1_CORRECTION",
     help="Comma separated list of component fields with the correction value. First existing field is used")
-@click.option("--correctionpatterns", type=click.Path(dir_okay=False))
+@click.option("--correctionpatterns", type=click.Path(dir_okay=False),
+    help="CSV file with corrections for components without a correction field")
 def neodenyy1(**kwargs):
     """
     Prepare fabrication files for Neoden YY1
