@@ -15,6 +15,7 @@ from kikit.substrate import Substrate, linestringToKicad
 from shapely.affinity import scale, translate
 from shapely.geometry import LineString, Point, Polygon, box
 from shapely.ops import unary_union
+from itertools import product
 from math import sqrt
 from types import SimpleNamespace
 
@@ -927,6 +928,25 @@ def test_framingWithZeroWidth(tmp_path, framing, tabs):
     buildTabs(preset, panel, panel.substrates, dummy)
     buildFraming(preset, panel)
     assert panel.boardSubstrate.substrates.is_valid
+
+
+@pytest.mark.parametrize("disabled", ["h", "v"])
+def test_fixedTabsIgnoreWidthOfDisabledDirection(tmp_path, disabled):
+    def cuts(name, width):
+        panel = Panel(str(tmp_path / f"{name}.kicad_pcb"))
+        for x, y in product([0, 23], repeat=2):
+            s = Substrate([])
+            s.union(box(*[fromMm(v) for v in (x, y, x + 20, y + 20)]))
+            panel.substrates.append(s)
+            panel.appendSubstrate(s.substrates)
+        preset = obtainPreset([], tabs={"type": "fixed",
+            f"{disabled}count": "0", f"{disabled}width": width})
+        panel.buildPartitionLineFromBB()
+        return [c.wkt for c in buildTabs(preset, panel, panel.substrates, [])]
+
+    expected = cuts("reference", "1mm")
+    assert len(expected) == 4
+    assert cuts("zero", "0mm") == expected
 
 
 def test_buildFullTabsCutsWholeTiltedSide(tmp_path):
