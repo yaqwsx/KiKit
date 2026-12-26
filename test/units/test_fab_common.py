@@ -1,3 +1,4 @@
+from math import atan2, degrees
 from pathlib import Path
 
 import pcbnew
@@ -24,7 +25,7 @@ FLIPS = {
     "bottomLeftRight": getattr(pcbnew, "FLIP_DIRECTION_LEFT_RIGHT", True),
     "bottomTopBottom": getattr(pcbnew, "FLIP_DIRECTION_TOP_BOTTOM", False),
 }
-ORIENTATIONS = [0, 90, 180, 270]
+ORIENTATIONS = [0, 90, 180, 270, 33.3, -101.7]
 CASES = [(side, orientation) for side in FLIPS for orientation in ORIENTATIONS]
 INSTANCE_SPACING_MM = 30
 
@@ -39,6 +40,7 @@ def addHeader(board, reference, position, orientation, flip):
     for row in range(ROWS):
         for column in range(2):
             pad = pcbnew.PAD(footprint)
+            pad.SetNumber(str(2 * row + column + 1))
             pad.SetPosition(pcbnew.VECTOR2I(
                 pcbnew.FromMM(column * PITCH_MM), pcbnew.FromMM(row * PITCH_MM)))
             footprint.Add(pad)
@@ -111,6 +113,40 @@ def testMirrorBottomCorrectionLandsOnPadCentroid(board, posData, side, orientati
     assert layer == ("T" if side == "top" else "B")
     assert x == pytest.approx(pcbnew.ToMM(centroidX - aux.x), abs=TOLERANCE_MM)
     assert y == pytest.approx(-pcbnew.ToMM(centroidY - aux.y), abs=TOLERANCE_MM)
+
+
+@pytest.mark.parametrize("side, orientation", CASES)
+def testMirrorBottomRotationIsSeenFromComponentSide(board, posData, side, orientation):
+    reference = caseReference(side, orientation)
+    footprint = board.FindFootprintByReference(reference)
+    # The first two pads are placed along the X axis of the footprint
+    direction = footprint.FindPadByNumber("2").GetPosition() \
+        - footprint.FindPadByNumber("1").GetPosition()
+    x = direction.x if side == "top" else -direction.x
+    expected = degrees(atan2(-direction.y, x)) + parseCompensation(CORRECTION)[2]
+
+    rotation = posData[reference][4]
+
+    assert (rotation - expected + 180) % 360 - 180 == pytest.approx(0, abs=1e-2)
+
+
+@pytest.mark.parametrize("correction, handling, warned", [
+    ("1;2;90", FootprintOrientationHandling.MirrorBottom, True),
+    ("1;0;90", FootprintOrientationHandling.MirrorBottom, False),
+    ("1;2;90", FootprintOrientationHandling.KiCad, False),
+])
+def testChangedYSignIsReported(board, capsys, correction, handling, warned):
+    bom = [Symbol(properties={"Reference": f.GetReference(), CORRECTION_FIELD: correction})
+        for f in board.GetFootprints()]
+    collectPosData(board, [CORRECTION_FIELD], bom=bom, orientationHandling=handling)
+
+    output = capsys.readouterr().out
+
+    if warned:
+        bottom = [caseReference(*case) for case in CASES if case[0] != "top"]
+        assert output.strip().endswith(f"Affected components: {', '.join(bottom)}")
+    else:
+        assert output == ""
 
 
 def patternFile(tmp_path, content, encoding="utf-8"):

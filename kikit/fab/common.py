@@ -236,19 +236,29 @@ def collectPosData(board, correctionFields, posFilter=lambda x : True,
             return parseCompensation(field)
         except FormatError as e:
             raise FormatError(f"{footprint.GetReference()}: {e}")
-    def getPositionCompensation(footprint):
-        x, y, rotation = getCompensation(footprint)
+
+    posData = []
+    flippedY = []
+    for footprint in footprints:
+        side = layerToSide(footprint.GetLayer())
+        compensation = getCompensation(footprint)
+        x, y, rotation = compensation
         # KiCad stores bottom footprints with local Y negated, while MirrorBottom
         # corrections are given as seen from the component side
         if orientationHandling == FootprintOrientationHandling.MirrorBottom \
-                and layerToSide(footprint.GetLayer()) == "B":
-            return x, -y, rotation
-        return x, y, rotation
-    return [(footprint.GetReference(),
-             footprintX(footprint, placeOffset, getPositionCompensation(footprint)),
-             footprintY(footprint, placeOffset, getPositionCompensation(footprint)),
-             layerToSide(footprint.GetLayer()),
-             footprintOrientation(footprint, getCompensation(footprint), orientationHandling)) for footprint in footprints]
+                and side == "B" and y != 0:
+            y = -y
+            flippedY.append(footprint.GetReference())
+        posData.append((footprint.GetReference(),
+            footprintX(footprint, placeOffset, (x, y, rotation)),
+            footprintY(footprint, placeOffset, (x, y, rotation)),
+            side,
+            footprintOrientation(footprint, compensation, orientationHandling)))
+    if flippedY:
+        print("WARNING: The Y correction of bottom-side components has the opposite sign "
+            "than in KiKit 1.8.1 and older. If you tuned it with an older version, flip the "
+            f"sign of Y. Affected components: {', '.join(sorted(flippedY, key=naturalComponentKey))}")
+    return posData
 
 def posDataToFile(posData, filename):
     with open(filename, "w", newline="", encoding="utf-8") as csvfile:
