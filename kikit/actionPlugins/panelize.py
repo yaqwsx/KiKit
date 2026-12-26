@@ -4,7 +4,8 @@ from kikit.defs import EDA_TEXT_HJUSTIFY_T, EDA_TEXT_VJUSTIFY_T
 import pcbnew
 from kikit.panelize_ui_impl import loadPresetChain, obtainPreset, mergePresets
 from kikit import panelize_ui
-from kikit.panelize import NonFatalErrors, appendItem
+from kikit.panelize import (NonFatalErrors, collectNetNames, duplicateItem,
+    remapBoardNets)
 from kikit.common import PKG_BASE, findBoardBoundingBox, fromMm
 from .common import initDialog, destroyDialog
 import kikit.panelize_ui_sections
@@ -49,49 +50,67 @@ def presetDifferential(source, target):
     return result
 
 
-def transplateBoard(source, target, update=lambda x: None):
-    CLEAR_MSG = "Clearing the old board in UI"
-    RENDER_MSG = "Rendering the new board in UI"
+def transplateBoard(source, target):
+    """
+    Replace the content of target, the board opened in pcbnew, with a copy of
+    source.
 
+    The items are added and removed in the bulk mode. Otherwise, pcbnew notifies
+    its panels about every single item and, e.g., an opened Net Inspector
+    recomputes all nets each time. The panels are notified once at the end.
+
+    The board is not consistent until the function finishes, so do not process
+    UI events from here.
+    """
+    # Use the design settings of the source. Detach the project first, as KiCAD
+    # would store the settings into it. CloneFrom makes the boards share the net
+    # settings which belong to the project of the source, so put ours back.
+    settings = target.GetDesignSettings()
+    netSettings = settings.m_NetSettings
+    project = target.GetProject()
     target.ClearProject()
+    settings.CloneFrom(source.GetDesignSettings())
+    settings.m_NetSettings = netSettings
+    # Pcbnew expects the opened board to have a project. Attach it only as a
+    # reference, so it isn't linked with the design settings of the source.
+    if project is not None:
+        target.SetProject(project, True)
 
     items = chain(
         list(target.GetDrawings()),
         list(target.GetFootprints()),
         list(target.GetTracks()),
         list(target.Zones()))
+    # Pcbnew keeps pointers to the original items. RemoveNative, unlike Remove,
+    # never makes Python their owner, so they cannot be freed.
     for x in items:
-        update(CLEAR_MSG)
-        target.Remove(x)
-
+        target.RemoveNative(x, pcbnew.REMOVE_MODE_BULK)
+    # Keep the unconnected net, pcbnew relies on its existence
     for x in list(target.GetNetInfo().NetsByNetcode().values()):
-        update(CLEAR_MSG)
-        target.Remove(x)
+        if x.GetNetCode() != 0:
+            target.RemoveNative(x, pcbnew.REMOVE_MODE_BULK)
 
-    update(RENDER_MSG)
-    target.SetProperties(source.GetProperties())
-    update(RENDER_MSG)
-    target.SetPageSettings(source.GetPageSettings())
-    update(RENDER_MSG)
-    target.SetTitleBlock(source.GetTitleBlock())
-    for x in source.GetDrawings():
-        update(RENDER_MSG)
-        appendItem(target, x)
-    for x in source.GetFootprints():
-        update(RENDER_MSG)
-        appendItem(target, x)
-    for x in source.GetTracks():
-        update(RENDER_MSG)
-        appendItem(target, x)
-    for x in source.Zones():
-        update(RENDER_MSG)
-        appendItem(target, x)
-
-    update(RENDER_MSG)
-    d = target.GetDesignSettings()
-    d.CloneFrom(source.GetDesignSettings())
     target.SetEnabledLayers(source.GetEnabledLayers())
+    target.SetProperties(source.GetProperties())
+    target.SetPageSettings(source.GetPageSettings())
+    target.SetTitleBlock(source.GetTitleBlock())
 
+    def add(item):
+        item.thisown = 0 # The board is the new owner
+        target.AddNative(item, pcbnew.ADD_MODE_BULK_APPEND)
+
+    # The copied items refer to the nets of the source, so give them new ones
+    nets = {"": target.GetNetInfo().GetNetItem(0)}
+    for name in collectNetNames(source):
+        nets[name] = pcbnew.NETINFO_ITEM(target, name)
+        add(nets[name])
+    for x in chain(source.GetDrawings(), source.GetFootprints(),
+                   source.GetTracks(), source.Zones()):
+        add(duplicateItem(x))
+    remapBoardNets(target, nets)
+
+    # Assigns the net classes and makes the panels of pcbnew reload the nets
+    target.SynchronizeNetsAndNetClasses(False)
 
 
 def drawTemporaryNotification(board, sourceFilename):
@@ -454,12 +473,14 @@ class PanelizeDialog(wx.Dialog):
         now = time.time()
 
         if now - self.lastPulse > 1 / 50 or force:
-            self.lastPulse = now
             if self.progressDlg is not None:
                 self.progressDlg.Pulse(newmsg=f"Running KiKit: {self.phase}")
             if force:
                 self.progressDlg.Refresh()
             wx.GetApp().Yield()
+            # Measure the pause from here; the update itself can take longer
+            # than the pause and we would do nothing but update.
+            self.lastPulse = time.time()
 
     def _panelizationRoutine(self, tempdir, input, panelFile, preset):
         panelize_ui.doPanelization(input, panelFile, preset)
@@ -477,12 +498,6 @@ class PanelizeDialog(wx.Dialog):
             # We don't care if we didn't manage to copy the files
             pass
         self.temporary_panel = pcbnew.LoadBoard(copyPanelName)
-
-    def _pulseWhilePcbnewRefresh(self):
-        while not self.refreshDone:
-            time.sleep(1/50)
-            self._updatePanelizationProgress("Pcbnew is updating the preview")
-
 
     def OnPanelize(self, event):
         with tempfile.TemporaryDirectory(prefix="kikit") as dirname:
@@ -548,7 +563,8 @@ class PanelizeDialog(wx.Dialog):
 
                 # ...however, transplate board and pcbnew.Refresh has to happen
                 # in the main thread
-                transplateBoard(self.temporary_panel, self.board, self._updatePanelizationProgress)
+                self._updatePanelizationProgress("Rendering the new board in UI", force=True)
+                transplateBoard(self.temporary_panel, self.board)
                 drawTemporaryNotification(self.board, panelFile)
                 self._updatePanelizationProgress("Pcbnew will now refresh panel, the UI might freeze", force=True)
                 pcbnew.Refresh()
