@@ -44,6 +44,7 @@ def run(boardfile, usemm, ignoreexcluded, strict, level):
     prints DRC report on the standard output.
     """
     from kikit.drc import runImpl
+    from kikit.kicad_cli import KicadCliNotFound
     import sys
     import pcbnew
     from kikit.common import fakeKiCADGui
@@ -57,6 +58,9 @@ def run(boardfile, usemm, ignoreexcluded, strict, level):
         else:
             print("Found some DRC violations. See the report above.")
         sys.exit(failed)
+    except KicadCliNotFound as e:
+        sys.stderr.write(f"An error occurred: {e}\n")
+        sys.exit(1)
     except Exception as e:
         raise e
         sys.stderr.write("An error occurred: " + str(e) + "\n")
