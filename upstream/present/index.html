@@ -1734,8 +1734,11 @@ boards. The main one is a simple page generator which can be used in continuous
 integration to build pages where your users and collagues can download the
 automatically generated panels.</p>
 <h2 id="requirements">Requirements</h2>
-<p>In order to include PCB drawings in presentations you will need to install
-<a href="https://github.com/yaqwsx/PcbDraw">PcbDraw</a>.</p>
+<p>In order to generate presentation pages you will need to install
+<a href="https://github.com/yaqwsx/PcbDraw">PcbDraw</a> 1.5.0 or newer into the same Python
+environment as KiKit, e.g., via <code>pip install "kikit[present]"</code>. PcbDraw is
+required even when you don't present any boards as it also renders the page
+template.</p>
 <h2 id="template-namepath-resolution">Template name/path resolution</h2>
 <p>The template argument is either a name of a built-it template or a path to a
 directory with a user-defined template. During the name resolution the first
@@ -1755,8 +1758,9 @@ file common to all template types <code>template.json</code>. An example of such
 list of <code>resources</code> which are glob patterns for resource files which are copied
 to the output directory when rendering the template.</p>
 <h3 id="htmltemplate">HtmlTemplate</h3>
-<p>Expects an <code>index.html</code> file in the root of the template. This is Handlerbars
-template which receives the following dictionary on render:</p>
+<p>Expects an <code>index.html</code> file in the root of the template. The file is written in
+a subset of the <a href="https://handlebarsjs.com/">Handlebars</a> language (see below) and
+receives the following dictionary on render:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>"repo": self.repository,
 <a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>"gitRev": gitRev,
 <a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a>"gitRevShort": gitRev[:7] if gitRev else None,
@@ -1767,11 +1771,23 @@ template which receives the following dictionary on render:</p>
 </code></pre></div>
 <p><code>boards</code> is a list of a dictionary with following keys:</p>
 <ul>
+<li><code>name</code> name of the board</li>
+<li><code>comment</code> comment for the board</li>
 <li><code>front</code> path to render of the front side</li>
 <li><code>back</code> path to render of the back side</li>
 <li><code>gerbers</code> path to archive with gerbers</li>
 <li><code>file</code> path to <code>kicad_pcb</code> file</li>
 </ul>
+<p>The template is rendered by PcbDraw, see <a href="https://github.com/yaqwsx/PcbDraw/blob/master/doc/populate.md#handlebars-template">its
+documentation</a>
+for the supported syntax. In short: <code>{{value}}</code>, <code>{{{html}}}</code>, <code>{{#if}}</code>,
+<code>{{#unless}}</code>, <code>{{#each}}</code>, <code>{{else}}</code> and comments are supported. Inside
+<code>{{#each boards}}</code>, names refer to the board; use <code>../</code> to reach the values
+outside the loop, e.g., <code>{{../repo}}</code>. <code>description</code> is already HTML, so insert it
+via <code>{{{description}}}</code>.</p>
+<p>Unsupported syntax makes the rendering fail with an error. Note that older
+versions of KiKit supported more of Handlebars (e.g., partials, <code>{{#with}}</code> or
+<code>@index</code>), so custom templates using it have to be adjusted.</p>
 <p>See the default template in <code>kikit/resources/present/templates/default</code> for a
 starting point for custom templates.</p>
 
