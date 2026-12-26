@@ -36,3 +36,6 @@ the panel will appear in the Pcbnew work area. You can then edit the parameters
 and regenerate the panel. The panel you see in the Pcbnew window is only a
 preview. The panel is automatically saved to the specified location upon
 creation.
+
+KiKit builds the panel in a separate process, exactly as the command line
+interface does. Pcbnew only loads the finished panel.

@@ -1,9 +1,8 @@
 import time
-import traceback
 from kikit.defs import EDA_TEXT_HJUSTIFY_T, EDA_TEXT_VJUSTIFY_T
 import pcbnew
-from kikit.panelize_ui_impl import loadPresetChain, obtainPreset, mergePresets
-from kikit import panelize_ui
+from kikit.panelize_ui_impl import loadPresetChain, mergePresets
+from kikit.panelize_process import panelizeInProcess
 from kikit.panelize import (NonFatalErrors, collectNetNames, duplicateItem,
     remapBoardNets)
 from kikit.common import PKG_BASE, findBoardBoundingBox, fromMm
@@ -14,22 +13,12 @@ import json
 import tempfile
 import shutil
 import os
-from threading import Thread
 from itertools import chain
 
 PANEL_COPY_NAME = "panel-copy.kicad_pcb"
 PREVIEW_NOTICE = "PREVIEW ONLY."
 
 PLATFORMS = ["Linux/MacOS", "Windows"]
-
-class ExceptionThread(Thread):
-    def run(self):
-        self.exception = None
-        try:
-            super().run()
-        except Exception as e:
-            self.exception = e
-            self.traceback = traceback.format_exc()
 
 def replaceExt(file, ext):
     return os.path.splitext(file)[0] + ext
@@ -512,13 +501,10 @@ class PanelizeDialog(wx.Dialog):
             # than the pause and we would do nothing but update.
             self.lastPulse = time.time()
 
-    def _panelizationRoutine(self, tempdir, input, panelFile, preset):
-        panelize_ui.doPanelization(input, panelFile, preset)
-
+    def _loadPanel(self, tempdir, panelFile):
         # KiCAD 6 does something strange here, so we will load an empty
         # file if we read it directly, but we can always make a copy and
-        # read that. Copying a file can be lengthy, so we will copy the
-        # file in a thread.
+        # read that.
         copyPanelName = os.path.join(tempdir, PANEL_COPY_NAME)
         shutil.copy(panelFile, copyPanelName)
         try:
@@ -527,11 +513,12 @@ class PanelizeDialog(wx.Dialog):
         except FileNotFoundError:
             # We don't care if we didn't manage to copy the files
             pass
-        self.temporary_panel = pcbnew.LoadBoard(copyPanelName)
+        return pcbnew.LoadBoard(copyPanelName)
 
     def OnPanelize(self, event):
         with tempfile.TemporaryDirectory(prefix="kikit") as dirname:
             loadedBoards = []
+            panel = None
             try:
                 self.progressDlg = wx.ProgressDialog(
                     "Running kikit", f"Running KiKit:",
@@ -540,7 +527,6 @@ class PanelizeDialog(wx.Dialog):
                 self.progressDlg.Show()
 
                 args = self.kikitArgs()
-                preset = obtainPreset([], **args)
                 input = self.sections["Input"].items["Input file"].getValue()
                 if len(input) == 0:
                     dlg = wx.MessageDialog(
@@ -578,27 +564,14 @@ class PanelizeDialog(wx.Dialog):
                     dlg.Destroy()
                     return
 
-                loadedBoards = [input, panelFile,
-                                os.path.join(dirname, PANEL_COPY_NAME)]
+                # Only the preview of the finished panel is loaded into pcbnew
+                panelizeInProcess(input, panelFile, args, dirname,
+                    onWait=lambda: self._updatePanelizationProgress("Panelization"))
 
-                # We run as much as possible in a separate thread to not stall
-                # the UI...
-                thread = ExceptionThread(target=self._panelizationRoutine,
-                                         args=(dirname, input, panelFile, preset))
-                thread.daemon = True
-                thread.start()
-                while True:
-                    self._updatePanelizationProgress("Panelization")
-                    thread.join(timeout=1 / 50)
-                    if not thread.is_alive():
-                        break
-                if thread.exception:
-                    raise thread.exception
-
-                # ...however, transplate board and pcbnew.Refresh has to happen
-                # in the main thread
                 self._updatePanelizationProgress("Rendering the new board in UI", force=True)
-                transplateBoard(self.temporary_panel, self.board)
+                loadedBoards = [os.path.join(dirname, PANEL_COPY_NAME)]
+                panel = self._loadPanel(dirname, panelFile)
+                transplateBoard(panel, self.board)
                 drawTemporaryNotification(self.board, panelFile)
                 self._updatePanelizationProgress("Pcbnew will now refresh panel, the UI might freeze", force=True)
                 pcbnew.Refresh()
@@ -612,7 +585,7 @@ class PanelizeDialog(wx.Dialog):
                 self.progressDlg.Hide()
                 self.progressDlg.Destroy()
                 self.progressDlg = None
-                self.temporary_panel = None
+                panel = None
                 releaseProjects(loadedBoards, self.board.GetProject())
 
     def populateInitialValue(self, initialPreset=None):
