@@ -250,3 +250,19 @@ def test_panelKeepsExclusionsWithoutItems(tmp_path, excluded):
         level=ReportLevel.error, yieldViolation=messages.append)
 
     assert "".join(messages).count("[copper_sliver]") == 2 - len(excluded)
+
+
+def test_boardWithoutProjectHasNoExclusions(tmp_path):
+    board = board_with_slivers(tmp_path, [])
+    (tmp_path / "board.kicad_pro").unlink()
+
+    def run(level):
+        messages = []
+        failed = drc.runImpl(
+            board, useMm=True, ignoreExcluded=True, strict=False, level=level,
+            yieldViolation=messages.append)
+        return failed, "".join(messages).count("[copper_sliver]")
+
+    # Slivers are warnings by default
+    assert run(ReportLevel.error) == (False, 0)
+    assert run(ReportLevel.warning) == (True, 2)
