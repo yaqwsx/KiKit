@@ -8,7 +8,7 @@ from kikit.common import KiAngle, fromMm
 from kikit.panelize import (
     Panel, GridPlacerBase, BasicGridPosition, OddEvenRowsPosition, addFrameFillets,
     OddEvenColumnPosition, OddEvenRowsColumnsPosition, prolongCut,
-    netClassesDefaultFirst
+    netClassesDefaultFirst, renameRefs
 )
 from kikit.substrate import Substrate
 from shapely.geometry import LineString, Point, box
@@ -470,3 +470,18 @@ def test_railsAcceptPositionalSpace(tmp_path):
     panel.makeRailsLr(fromMm(5), 0, None, fromMm(3))
     assert panel.panelBBox()[2] - panel.panelBBox()[0] == pytest.approx(
         maxx - minx + fromMm(16), abs=2)
+
+
+def test_bake_ref_keeps_hidden_references_hidden():
+    board = pcbnew.BOARD()
+    for name, visible in (("R1", True), ("R2", False)):
+        footprint = pcbnew.FOOTPRINT(board)
+        footprint.SetReference(name)
+        footprint.Reference().SetVisible(visible)
+        board.Add(footprint)
+
+    renameRefs(board, lambda x: f"B0-{x}", True)
+
+    assert [x.GetText() for x in board.GetDrawings()] == ["R1"]
+    assert {x.GetReference(): x.Reference().IsVisible()
+            for x in board.GetFootprints()} == {"B0-R1": False, "B0-R2": False}

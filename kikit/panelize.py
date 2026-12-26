@@ -380,11 +380,12 @@ def renameNets(board, renamer):
 def renameRefs(board, renamer, bakeRef):
     """
     Given a board and renaming function (taking original name, returning new
-    name) renames the references
+    name) renames the references. If bakeRef is set, the original visible
+    references are kept on the board as a plain text.
     """
     for footprint in board.GetFootprints():
         ref = footprint.Reference()
-        if bakeRef:
+        if bakeRef and ref.IsVisible():
             textObject = pcbnew.PCB_TEXT(board)
             textObject.SetText(ref.GetText())
             textObject.SetTextX(ref.GetTextPos()[0])
